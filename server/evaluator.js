@@ -335,6 +335,7 @@ ${JSON.stringify(payloadContext)}`;
 function mimeToExtension(mimeType) {
   const m = String(mimeType || "").toLowerCase();
   if (m.includes("mp4") || m.includes("m4a")) return "mp4";
+  if (m.includes("aac")) return "aac";
   if (m.includes("ogg")) return "ogg";
   if (m.includes("wav")) return "wav";
   if (m.includes("mpeg") || m.includes("mp3")) return "mp3";
@@ -620,6 +621,96 @@ Return ONLY valid JSON with this exact shape:
   throw lastError || new Error("Failed to generate a new interview question.");
 }
 
+async function verifyGeneratedQuestionWithGemini(candidateQuestion) {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is not configured.");
+  }
+
+  const primaryModel = (process.env.GEMINI_MODEL || "gemini-flash-lite-latest").trim();
+  const candidateModels = [...new Set([primaryModel, "gemini-flash-lite-latest", "gemini-3.5-flash-lite"])];
+
+  // Independent second Gemini call: solves the question itself BEFORE comparing,
+  // and rejects unclear, ambiguous, factually wrong, or mathematically inconsistent items.
+  const prompt = `You are an independent senior finance/audit/analytics examiner doing a blind quality check on a draft placement-interview question.
+
+TASK:
+1. FIRST solve the question independently from scratch using sound finance, accounting, Indian GAAP/Ind AS, ICAI SA, RBI, or SQL/statistics rules.
+2. THEN compare your independent solution against the draft modelAnswer, expectedPoints, and coreError.
+3. Reject ("approved": false) if ANY of the following holds:
+   - The question is ambiguous, incomplete, missing necessary data/assumptions, or unsolvable within the round.
+   - Any calculation, formula, sign, or standard in the draft modelAnswer or expectedPoints is wrong or inconsistent with your independent solution.
+   - The coreError is incorrect or contradicts standard theory.
+   - The backup follow-ups reveal the answer or are off-topic.
+4. Approve ("approved": true) ONLY if the question is clear, self-contained, accurate, and ready for an admin to review.
+
+Return ONLY valid JSON with this exact shape:
+{"approved":true,"independentSolution":"brief step-by-step independent answer","issues":["issue if any"],"summary":"1 sentence verdict"}
+
+Draft question JSON:
+${JSON.stringify({
+  subTrack: candidateQuestion.subTrack,
+  round: candidateQuestion.round,
+  difficulty: candidateQuestion.difficulty,
+  question: candidateQuestion.question,
+  expectedPoints: candidateQuestion.expectedPoints,
+  coreError: candidateQuestion.coreError,
+  modelAnswer: candidateQuestion.modelAnswer,
+  followUps: candidateQuestion.followUps
+})}`;
+
+  let lastError = null;
+  for (let i = 0; i < candidateModels.length; i++) {
+    const model = candidateModels[i];
+    const timeoutMs = i === 0 && candidateModels.length > 1 ? 12000 : 20000;
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.1, maxOutputTokens: 1200 }
+        }),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        const err = new Error(payload?.error?.message || `Gemini API returned HTTP ${response.status}`);
+        err.status = response.status;
+        throw err;
+      }
+      const text = (payload?.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+      const parsed = safeJsonFromGemini(text);
+      const issues = Array.isArray(parsed?.issues) ? parsed.issues.map(x => String(x || "").trim()).filter(Boolean) : [];
+      const approved = Boolean(parsed?.approved) && issues.length === 0;
+      return {
+        approved,
+        independentSolution: String(parsed?.independentSolution || "").trim().slice(0, 1200),
+        issues,
+        summary: String(parsed?.summary || (approved ? "Independent check passed." : "Rejected by independent check.")).slice(0, 300),
+        verifiedByModel: model,
+        verifiedAt: new Date().toISOString()
+      };
+    } catch (error) {
+      lastError = error;
+      const status = error?.status;
+      const retryable = !status || [404, 429, 500, 502, 503, 504].includes(status);
+      if (retryable && i + 1 < candidateModels.length) continue;
+      break;
+    }
+  }
+
+  return {
+    approved: false,
+    independentSolution: "",
+    issues: [`Independent check failed: ${lastError?.message || "Gemini unavailable"}`],
+    summary: "Rejected automatically because the independent verification call failed.",
+    verifiedByModel: null,
+    verifiedAt: new Date().toISOString()
+  };
+}
+
 module.exports = {
   RUBRIC_WEIGHTS,
   RUBRIC_DESCRIPTORS,
@@ -631,6 +722,7 @@ module.exports = {
   GeminiUnavailableError,
   evaluateAnswerAgainstRubric,
   generateInterviewQuestionWithGemini,
+  verifyGeneratedQuestionWithGemini,
   transcribeAudioWithElevenLabs,
   transcribeAudioWithGroq,
   transcribeAudioWithGemini,

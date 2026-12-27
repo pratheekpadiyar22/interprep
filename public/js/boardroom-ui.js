@@ -56,12 +56,16 @@
     const topBar = document.getElementById("battle-topbar");
     const hudStrip = document.getElementById("boss-hud-strip");
     const answerBox = document.getElementById("answer-box");
+    const cardEl = cloud.querySelector(".question-cloud-card");
     const topAnchor = hudStrip && hudStrip.style.display !== "none" ? hudStrip : topBar;
-    const topSafe = (topAnchor ? topAnchor.getBoundingClientRect().bottom : 64) + 10;
+    const topSafe = (topAnchor ? topAnchor.getBoundingClientRect().bottom : 64) + 8;
     const bottomSafe = (answerBox ? answerBox.getBoundingClientRect().top : window.innerHeight - 170) - 8;
-    const halfW = (cloud.offsetWidth || 340) / 2;
-    const ch = cloud.offsetHeight || 160;
-    const cx = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, ax));
+    const availH = Math.max(88, bottomSafe - topSafe - 24);
+    if (cardEl) cardEl.style.maxHeight = availH + "px";
+
+    const halfW = (cloud.offsetWidth || 320) / 2;
+    const ch = Math.min(cloud.offsetHeight || 140, Math.max(100, bottomSafe - topSafe));
+    const cx = Math.max(halfW + 8, Math.min(window.innerWidth - halfW - 8, ax));
     const minY = topSafe + ch;
     const cy = Math.max(minY, Math.min(Math.max(minY, bottomSafe), ay));
 
@@ -106,10 +110,21 @@
     if (!fill || !text) return;
 
     const dropped = safeHp < lastHp;
+    const increased = safeHp > lastHp;
     lastHp = safeHp;
 
     fill.style.width = safeHp + "%";
-    if (ghost) ghost.style.width = safeHp + "%";
+    if (ghost) {
+      if (increased) {
+        // Snap ghost bar immediately when a fresh boss round resets HP upward.
+        ghost.style.transition = "none";
+        ghost.style.width = safeHp + "%";
+        void ghost.offsetWidth;
+        ghost.style.transition = "";
+      } else {
+        ghost.style.width = safeHp + "%";
+      }
+    }
     fill.classList.toggle("defeated", defeated);
     if (hud) {
       hud.classList.toggle("defeated", defeated);

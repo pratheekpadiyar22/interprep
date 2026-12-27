@@ -321,35 +321,18 @@ async function getQuestionsCatalog() {
   return getDb().questions;
 }
 
-async function getPackagesCatalog() {
-  if (isFirestoreEnabled()) {
-    const snap = await getFirestore().collection("packages").get();
-    return snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
-  }
-  return getDb().packages;
-}
-
-async function updatePackageStatus(id, status) {
-  if (!["Approved", "Rejected"].includes(status)) {
-    throw new Error("Status must be Approved or Rejected.");
-  }
-  if (isFirestoreEnabled()) {
-    const ref = getFirestore().collection("packages").doc(id);
-    const snap = await ref.get();
-    if (!snap.exists) return null;
-    await ref.update({ status, updatedAt: new Date().toISOString() });
-    return { ...snap.data(), id, status };
-  }
-  return null;
-}
-
-async function saveGeneratedQuestion(questionObj, ownerKey = null) {
+async function saveGeneratedQuestion(questionObj, ownerKey = null, verification = null) {
   const difficulty = getQuestionDifficulty(questionObj);
+  // Save AI-generated questions as "pending" ONLY if the independent 2nd Gemini call passed;
+  // otherwise save as "rejected" so unclear/wrong questions are never offered as pending/live.
+  const status = verification && verification.approved ? "pending" : "rejected";
   const record = {
     ...questionObj,
     difficulty,
     mainTimeSeconds: getMainQuestionSeconds({ ...questionObj, difficulty }),
     aiGenerated: true,
+    status,
+    verification: verification || null,
     ...(ownerKey ? { generatedFor: ownerKey } : {}),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
@@ -370,6 +353,7 @@ async function updateQuestion(id, patch) {
   const allowed = {};
   if (typeof patch.question === "string" && patch.question.trim()) allowed.question = patch.question.trim();
   if (["Easy", "Medium", "Hard"].includes(patch.difficulty)) allowed.difficulty = patch.difficulty;
+  if (["pending", "approved", "rejected"].includes(patch.status)) allowed.status = patch.status;
   if (Array.isArray(patch.expectedPoints)) {
     allowed.expectedPoints = patch.expectedPoints.map(x => String(x || "").trim()).filter(Boolean);
   }

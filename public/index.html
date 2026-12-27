@@ -48,16 +48,19 @@
           <div class="persona-2d-avatar">HR</div>
           <div class="persona-2d-name">Rohan Kulkarni</div>
           <div class="persona-2d-desc">HR · Soothing &amp; reassuring</div>
+          <div class="persona-2d-posture" id="p2d-posture-hr"></div>
         </div>
         <div class="persona-2d-card" id="p2d-banker">
           <div class="persona-2d-avatar">IB</div>
           <div class="persona-2d-name">Daniel Mercer</div>
           <div class="persona-2d-desc">Banker · Brisk &amp; analytical</div>
+          <div class="persona-2d-posture" id="p2d-posture-banker"></div>
         </div>
         <div class="persona-2d-card" id="p2d-audit">
           <div class="persona-2d-avatar">AU</div>
           <div class="persona-2d-name">Vikram Deshmukh</div>
           <div class="persona-2d-desc">Audit Expert · Deep &amp; sceptical</div>
+          <div class="persona-2d-posture" id="p2d-posture-audit"></div>
         </div>
       </div>
     </div>
@@ -123,6 +126,16 @@
     </nav>
   </header>
 
+  <!-- Clear-Glass First Fullscreen Exit Warning Modal -->
+  <div class="modal-backdrop" id="fullscreen-warning-modal">
+    <div class="glass-modal" role="alertdialog" aria-modal="true" aria-labelledby="fs-warn-title" style="max-width:440px;text-align:center;">
+      <div class="badge badge-danger modal-badge">Warning 1 of 2</div>
+      <h2 id="fs-warn-title" class="modal-title">Fullscreen Exited</h2>
+      <p class="modal-sub">Return to fullscreen to continue your interview. Exiting fullscreen a second time will immediately end and auto-submit your entire interview.</p>
+      <button type="button" class="btn btn-gold btn-full" onclick="returnToInterviewFullscreen()">Return to Fullscreen →</button>
+    </div>
+  </div>
+
   <!-- Clear-Glass Pre-Interview Instructions Modal -->
   <div class="modal-backdrop" id="instructions-modal" onclick="handleBackdropClick(event, 'instructions-modal')">
     <div class="glass-modal" role="dialog" aria-modal="true" aria-labelledby="instructions-title" style="max-width:480px;">
@@ -133,7 +146,7 @@
 
       <div style="display:grid;gap:9px;margin:14px 0 18px;font-size:0.84rem;line-height:1.45;color:var(--text-muted);">
         <div class="criterion-row" style="margin:0;padding:10px 12px;">
-          <strong style="color:var(--text);">1. Strict Fullscreen Lock</strong> — There is no exit option during the interview. Exiting fullscreen immediately ends and auto-submits the <strong>entire interview</strong>.
+          <strong style="color:var(--text);">1. Fullscreen Lock</strong> — First exit shows a warning to return. Exiting fullscreen a <strong>second time</strong> immediately ends and auto-submits the entire interview.
         </div>
         <div class="criterion-row" style="margin:0;padding:10px 12px;">
           <strong style="color:var(--text);">2. Stay in This Tab</strong> — Switching tabs, minimizing, or clicking another window auto-submits immediately.

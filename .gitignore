@@ -1,6 +1,7 @@
 node_modules/
 server/data/
-.env
+.env    
 *serviceAccount*.json
 *firebase-adminsdk*.json
 .DS_Store
+serviceAccountKey.json

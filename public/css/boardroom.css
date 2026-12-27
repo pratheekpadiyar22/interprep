@@ -763,11 +763,39 @@
 .persona-2d-posture { font-size: 0.7rem; color: var(--gold-text); margin-top: 6px; font-weight: 600; min-height: 1em; }
 
 @media (max-width: 720px) {
-  .battle-topbar { border-radius: 20px; }
+  .battle-topbar { border-radius: 20px; padding: 7px 11px; gap: 6px; }
+  .boss-hud-strip { gap: 8px; margin-top: 8px; flex-wrap: nowrap; }
+  .boss-health-hud { min-width: 0; padding: 8px 12px; gap: 8px; }
+  .boss-timer-hud { padding: 5px 11px 5px 6px; gap: 7px; flex-shrink: 0; }
+  .timer-ring-wrap, .timer-ring-svg { width: 38px; height: 38px; }
+  .timer-ring-time { font-size: 0.58rem; }
 }
 
 @media (max-width: 600px) {
   .panel-2d-row { grid-template-columns: 1fr; }
-  .name-tag-3d { font-size: 0.64rem; padding: 3px 9px; }
-  .question-cloud-card { max-height: calc(100dvh - 310px); }
+  .name-tag-3d { font-size: 0.62rem; padding: 3px 8px; }
+  .question-cloud-wrap { width: calc(100vw - 16px); }
+  .question-cloud-card {
+    padding: 12px 14px;
+    border-radius: 18px;
+    max-height: calc(100dvh - 280px);
+    -webkit-overflow-scrolling: touch;
+  }
+  .answer-box { padding: 12px 13px; border-radius: 20px; }
+  .answer-controls { gap: 6px; }
+  .answer-controls .btn-gold { width: 100%; min-height: 42px; }
+  .battle-utility-btns .btn { min-height: 36px; }
+  .hp-heart { width: 24px; height: 24px; font-size: 0.78rem; }
+  .hp-title { font-size: 0.6rem; letter-spacing: 0.04em; }
+  .hp-num { font-size: 0.68rem; }
+  .hp-track { height: 8px; }
+  .timer-label { font-size: 0.64rem; }
+  .timer-sub { font-size: 0.6rem; }
+  #boardroom-2d { padding: 4.8rem 0.75rem 1.5rem; overflow-y: auto; }
+}
+
+@media (max-width: 400px) {
+  .timer-sub { display: none; }
+  .boss-timer-hud { padding: 5px 10px 5px 6px; }
+  .battle-boss-name { font-size: 0.8rem; }
 }

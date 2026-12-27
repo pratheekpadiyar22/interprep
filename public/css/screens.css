@@ -237,6 +237,7 @@ main { position: relative; z-index: 2; }
 .alley-scroll-track {
   position: relative;
   height: 620vh;
+  touch-action: pan-y;
 }
 
 .home-sticky-stage {
@@ -387,7 +388,9 @@ main { position: relative; z-index: 2; }
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 88px 14px 20px;
+  padding: max(20px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .modal-backdrop.open { display: flex; animation: fadeIn 0.22s var(--ease-smooth); }
@@ -395,8 +398,12 @@ main { position: relative; z-index: 2; }
 .glass-modal,
 .solid-modal {
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   width: min(440px, 100%);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin: auto;
   border-radius: 28px;
   background: linear-gradient(
     150deg,
@@ -670,7 +677,19 @@ main { position: relative; z-index: 2; }
   .home-sticky-stage { align-items: flex-end; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
   .hero-left-block { padding: 20px; border-radius: 22px; max-width: 100%; }
   .brand-name { display: none; }
+  .nav-links-container { min-width: 0; flex: 1; -webkit-overflow-scrolling: touch; }
   .nav-link { padding: 6px 10px; font-size: 0.76rem; }
   .glass-nav, .solid-nav { padding: 6px 8px 6px 10px; gap: 6px; }
+  .user-pill { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .user-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .form-input, .form-textarea, .form-select { font-size: 16px; }
+}
+
+@media (max-width: 600px) {
+  .glass-nav-wrap, .nav-wrap { width: calc(100% - 12px); top: max(10px, env(safe-area-inset-top)); }
+  .page-view { padding: 80px 14px max(36px, env(safe-area-inset-bottom)); }
+  .solid-card { padding: 18px; border-radius: 20px; }
+  .glass-modal, .solid-modal { padding: 22px 18px; border-radius: 22px; }
+  .nav-link { padding: 6px 8px; font-size: 0.73rem; }
+  .toast { right: 12px; left: 12px; max-width: none; text-align: center; border-radius: 18px; }
 }

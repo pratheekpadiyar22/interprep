@@ -10,7 +10,7 @@ const {
   normalizeFollowUpType,
   getFollowUpSeconds
 } = require("./db");
-const { RUBRIC_WEIGHTS, evaluateAnswerAgainstRubric, generateInterviewQuestionWithGemini, transcribeAudio } = require("./evaluator");
+const { RUBRIC_WEIGHTS, evaluateAnswerAgainstRubric, generateInterviewQuestionWithGemini, verifyGeneratedQuestionWithGemini, transcribeAudio, GeminiUnavailableError } = require("./evaluator");
 const { isElevenLabsEnabled, synthesizeWithElevenLabs } = require("./tts");
 const {
   createRateLimiter,
@@ -40,9 +40,13 @@ const {
   getTracksCatalog,
   getQuestionsCatalog,
   saveGeneratedQuestion,
-  getPackagesCatalog,
-  updatePackageStatus
+  updateQuestion,
+  checkAndIncrementDailySubmission
 } = require("./studentStore");
+
+const MAX_ANSWER_CHARS = 3000;
+const MAX_DAILY_SUBMISSIONS = 30;
+const TIMER_GRACE_SECONDS = 15;
 
 const PORT = process.env.PORT || 3000;
 const AUTH_SECRET = process.env.AUTH_SECRET || "boss-fights-dev-secret-change-in-prod";
@@ -419,51 +423,60 @@ app.post("/api/sessions", async (req, res) => {
 
   const pickRandom = list => list[Math.floor(Math.random() * list.length)];
   const mapSessionDiff = d => (d === "Tough" ? "Hard" : d === "Stress" ? "Hard" : "Medium");
+  // Only canonical seeded questions or admin-approved AI questions may be shown to students.
+  const isApprovedForStudents = q => !q.aiGenerated || q.status === "approved";
 
-  async function pickOrGenerateForRound(roundName) {
-    const matches = allQuestions.filter(q => q.subTrack === subTrack && q.round === roundName);
-    const unattempted = matches.filter(q => !attemptedIds.has(q.id));
+  async function pickOrReuseApprovedForRound(roundName) {
+    const approvedMatches = allQuestions.filter(
+      q => q.subTrack === subTrack && q.round === roundName && isApprovedForStudents(q)
+    );
+    const unattempted = approvedMatches.filter(q => !attemptedIds.has(q.id));
     if (unattempted.length > 0) {
       return pickRandom(unattempted);
     }
 
-    // All existing questions for this (subTrack, round) have been used -> generate a fresh one via Gemini!
+    // No unattempted approved question left: queue a new AI-generated draft for Admin review
+    // (verified by a second independent Gemini call) and reuse an older approved question now.
+    const allForRound = allQuestions.filter(q => q.subTrack === subTrack && q.round === roundName);
     try {
-      const generated = await generateInterviewQuestionWithGemini({
+      const draft = await generateInterviewQuestionWithGemini({
         subTrack,
         round: roundName,
         difficulty: mapSessionDiff(difficulty),
-        existingQuestions: matches
+        existingQuestions: allForRound
       });
-      const saved = await saveGeneratedQuestion(generated, req.user?.id || null);
+      const verification = await verifyGeneratedQuestionWithGemini(draft);
+      const saved = await saveGeneratedQuestion(draft, req.user?.id || null, verification);
       allQuestions.push(saved);
-      console.log(`Generated fresh AI question ${saved.id} for ${subTrack} / ${roundName}`);
-      return saved;
+      console.log(`AI question ${saved.id} saved as "${saved.status}" (independent check: ${verification.summary})`);
     } catch (err) {
-      console.warn(`AI question generation failed for ${subTrack}/${roundName}; reusing bank question:`, err.message);
-      return matches.length ? pickRandom(matches) : null;
+      console.warn(`AI draft/verification skipped for ${subTrack}/${roundName}:`, err.message);
     }
+
+    return approvedMatches.length ? pickRandom(approvedMatches) : null;
   }
 
   let queue = [];
   if (rematchQuestionId) {
-    const rq = allQuestions.find(q => q.id === rematchQuestionId);
+    const rq = allQuestions.find(q => q.id === rematchQuestionId && isApprovedForStudents(q));
     if (!rq) return res.status(404).json({ error: "Rematch question not found." });
     queue = [rq];
   } else if (roundMode === "Full") {
     for (const r of ["HR", "Technical", "Case"]) {
-      const picked = await pickOrGenerateForRound(r);
+      const picked = await pickOrReuseApprovedForRound(r);
       if (picked) queue.push(picked);
     }
   } else {
-    const matches = allQuestions.filter(q => q.subTrack === subTrack && q.round === roundMode);
+    const approvedMatches = allQuestions.filter(
+      q => q.subTrack === subTrack && q.round === roundMode && isApprovedForStudents(q)
+    );
     const shuffle = arr => [...arr].sort(() => Math.random() - 0.5);
-    const unattempted = shuffle(matches.filter(q => !attemptedIds.has(q.id)));
+    const unattempted = shuffle(approvedMatches.filter(q => !attemptedIds.has(q.id)));
     if (unattempted.length > 0) {
-      queue = [...unattempted, ...shuffle(matches.filter(q => attemptedIds.has(q.id)))];
+      queue = [...unattempted, ...shuffle(approvedMatches.filter(q => attemptedIds.has(q.id)))];
     } else {
-      const generated = await pickOrGenerateForRound(roundMode);
-      queue = generated ? [generated, ...shuffle(matches)] : shuffle(matches);
+      await pickOrReuseApprovedForRound(roundMode);
+      queue = shuffle(approvedMatches);
     }
   }
 
@@ -494,69 +507,231 @@ app.post("/api/sessions", async (req, res) => {
     createdAt: new Date().toISOString()
   };
 
-  await saveSession(session);
-  res.status(201).json({ session: serializeSession(session) });
+  try {
+    await saveSession(session);
+    res.status(201).json({ session: serializeSession(session) });
+  } catch (err) {
+    console.error("Failed to save new session:", err.message);
+    res.status(500).json({ error: "Could not start session right now. Please try again." });
+  }
+});
+
+app.post("/api/sessions/:id/timer-start", async (req, res) => {
+  try {
+    const session = await getSessionById(req.params.id);
+    const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
+    if (!canAccess) {
+      return res.status(404).json({ error: "Active battle session not found." });
+    }
+    if (!session.timerStartedAt) {
+      session.timerStartedAt = Date.now();
+      await saveSession(session);
+    }
+    return res.json({
+      timerStartedAt: session.timerStartedAt,
+      activeTimeAllowedSeconds: session.activeTimeAllowedSeconds
+    });
+  } catch (err) {
+    console.error("Failed to start session timer:", err.message);
+    return res.status(500).json({ error: "Could not start timer." });
+  }
 });
 
 app.post("/api/sessions/:id/answer", answerLimiter, async (req, res) => {
-  const session = await getSessionById(req.params.id);
-  const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
-  if (!canAccess) {
-    return res.status(404).json({ error: "Active battle session not found." });
-  }
-  if (session.questionCompleted) {
-    return res.status(409).json({ error: "This question is already completed. Advance to the next boss." });
-  }
+  try {
+    const session = await getSessionById(req.params.id);
+    const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
+    if (!canAccess) {
+      return res.status(404).json({ error: "Active battle session not found." });
+    }
+    if (session.questionCompleted) {
+      return res.status(409).json({ error: "This question is already completed. Advance to the next boss." });
+    }
 
-  const answerText = String(req.body?.answerText || "").trim();
-  if (!answerText) {
-    return res.status(400).json({ error: "Answer text cannot be empty." });
-  }
+    const rawAnswer = String(req.body?.answerText || "").trim();
+    const timedOut = Boolean(req.body?.timedOut);
+    const tabSwitched = Boolean(req.body?.tabSwitched);
+    const endInterview = Boolean(req.body?.endInterview);
+    const answerText = rawAnswer || (
+      endInterview
+        ? "[Interview ended — candidate exited fullscreen before answering.]"
+        : tabSwitched
+          ? "[No answer provided before switching tabs.]"
+          : timedOut
+            ? "[No answer provided before time expired.]"
+            : ""
+    );
+    if (!answerText) {
+      return res.status(400).json({ error: "Answer text cannot be empty." });
+    }
+    if (answerText.length > MAX_ANSWER_CHARS) {
+      return res.status(400).json({
+        error: `Answer is too long (${answerText.length} chars). Maximum allowed is ${MAX_ANSWER_CHARS} characters.`
+      });
+    }
 
-  const currentQ = session.queue[session.index];
-  if (!Array.isArray(session.conversation) || !session.conversation.length) {
-    session.conversation = [{ role: "interviewer", text: currentQ.question }];
-  }
-  const conversationForMarking = [
-    ...session.conversation,
-    { role: "student", text: answerText }
-  ];
+    // Daily submission limit (30 submissions / day per signed-in student).
+    if (req.user) {
+      const quota = await checkAndIncrementDailySubmission(req.user.id, MAX_DAILY_SUBMISSIONS);
+      if (!quota.allowed) {
+        return res.status(429).json({
+          error: `Daily submission limit reached (${MAX_DAILY_SUBMISSIONS}/day). Please come back tomorrow.`
+        });
+      }
+    }
 
-  const evalResult = await evaluateAnswerAgainstRubric(currentQ, answerText, {
-    conversation: conversationForMarking,
-    followUpCount: session.followUpCount
-  });
+    // Server checks elapsed time with a short grace window.
+    const startedAt = Number(session.timerStartedAt || session.questionStartedAt || Date.now());
+    const allowedSec = Number(session.activeTimeAllowedSeconds) || 120;
+    const timeTakenSeconds = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+    const submittedLate = timeTakenSeconds > allowedSec + TIMER_GRACE_SECONDS;
 
-  // Persist the student's turn in session history before deciding next step.
-  session.conversation = conversationForMarking;
+    const currentQ = session.queue[session.index];
+    if (!Array.isArray(session.conversation) || !session.conversation.length) {
+      session.conversation = [{ role: "interviewer", text: currentQ.question }];
+    }
+    const conversationForMarking = [
+      ...session.conversation,
+      { role: "student", text: answerText }
+    ];
 
-  if (evalResult.total > session.bestScore) {
-    session.bestScore = evalResult.total;
-    session.bestResult = {
-      ...evalResult,
-      conversation: [...session.conversation]
+    let evalResult;
+    try {
+      evalResult = await evaluateAnswerAgainstRubric(currentQ, answerText, {
+        conversation: conversationForMarking,
+        followUpCount: session.followUpCount
+      });
+    } catch (err) {
+      if (err instanceof GeminiUnavailableError || err?.retryable) {
+        return res.status(503).json({
+          error: err.message,
+          retryable: true
+        });
+      }
+      throw err;
+    }
+
+    // Persist the student's turn in session history before deciding next step.
+    session.conversation = conversationForMarking;
+    const rawIntegrity = req.body?.integrity || {};
+    const integrity = {
+      timedOut,
+      tabSwitched,
+      pasteAttempts: Math.max(0, Math.min(999, Math.round(Number(rawIntegrity.pasteAttempts) || 0))),
+      focusLossCount: Math.max(0, Math.min(999, Math.round(Number(rawIntegrity.focusLossCount) || 0))),
+      fullscreenExited: Boolean(rawIntegrity.fullscreenExited || endInterview),
+      interviewEndedEarly: endInterview,
+      voiceOnly: true
     };
-  }
+    evalResult.timeTakenSeconds = timeTakenSeconds;
+    evalResult.submittedLate = submittedLate;
+    evalResult.timedOut = timedOut;
+    evalResult.tabSwitched = tabSwitched;
+    evalResult.integrity = integrity;
 
-  // Game Rules: 70+ defeats the boss; otherwise up to 2 follow-ups before rematch. Best total counts.
-  if (session.bestScore >= 70) {
+    if (evalResult.total > session.bestScore) {
+      session.bestScore = evalResult.total;
+      session.bestResult = {
+        ...evalResult,
+        conversation: [...session.conversation]
+      };
+    }
+
+    // Game Rules: 70+ defeats the boss; otherwise up to 2 follow-ups before rematch. Best total counts.
+    if (session.bestScore >= 70) {
+      const finalRes = {
+        id: `att-${crypto.randomUUID().slice(0, 8)}`,
+        ...session.bestResult,
+        bestScore: session.bestScore,
+        defeated: true,
+        conversation: [...session.conversation]
+      };
+      let saved = false;
+      if (req.user) {
+        await recordAttemptOutcome(req.user.id, finalRes, currentQ, true);
+        saved = true;
+      }
+      session.questionCompleted = true;
+      if (endInterview) {
+        session.index = session.queue.length - 1;
+        session.interviewEnded = true;
+      }
+      await saveSession(session);
+      return res.json({
+        outcome: "completed",
+        defeated: true,
+        interviewEndedEarly: endInterview,
+        saved,
+        storage: isFirestoreEnabled() ? "firestore" : "local",
+        lastScore: evalResult.total,
+        bestScore: session.bestScore,
+        feedback: finalRes,
+        session: serializeSession(session)
+      });
+    }
+
+    if (session.followUpCount < 2 && !endInterview) {
+      const usedFallback = evalResult.followUpSource === "bank-fallback" || !evalResult.followUp;
+      const followUpPrompt = evalResult.followUp || currentQ.followUps[session.followUpCount] || "Push deeper on your reasoning—try again.";
+      const followUpSource = usedFallback ? "bank-fallback" : evalResult.followUpSource;
+      // Server alone converts type -> seconds. Missing/invalid type or stored backup -> Explain.
+      const followUpType = usedFallback ? "Explain" : normalizeFollowUpType(evalResult.followUpType);
+      const timeAllowedSeconds = getFollowUpSeconds(followUpType, currentQ.round);
+
+      session.followUpCount += 1;
+      session.isFollowUp = true;
+      session.followUpType = followUpType;
+      session.followUpSource = followUpSource;
+      session.activeTimeAllowedSeconds = timeAllowedSeconds;
+      session.conversation.push({
+        role: "interviewer",
+        text: followUpPrompt,
+        source: followUpSource,
+        followUpType,
+        timeAllowedSeconds
+      });
+      session.activePromptText = followUpPrompt;
+      session.timerStartedAt = null;
+      session.questionStartedAt = Date.now();
+      await saveSession(session);
+      return res.json({
+        outcome: "followup",
+        defeated: false,
+        lastScore: evalResult.total,
+        bestScore: session.bestScore,
+        followUp: followUpPrompt,
+        followUpType,
+        timeAllowedSeconds,
+        followUpSource,
+        evaluator: evalResult.evaluator,
+        session: serializeSession(session)
+      });
+    }
+
     const finalRes = {
       id: `att-${crypto.randomUUID().slice(0, 8)}`,
       ...session.bestResult,
       bestScore: session.bestScore,
-      defeated: true,
+      defeated: false,
       conversation: [...session.conversation]
     };
     let saved = false;
     if (req.user) {
-      await recordAttemptOutcome(req.user.id, finalRes, currentQ, true);
+      await recordAttemptOutcome(req.user.id, finalRes, currentQ, false);
       saved = true;
     }
+
     session.questionCompleted = true;
+    if (endInterview) {
+      // End the ENTIRE interview immediately — no remaining bosses or next button.
+      session.index = session.queue.length - 1;
+      session.interviewEnded = true;
+    }
     await saveSession(session);
     return res.json({
       outcome: "completed",
-      defeated: true,
+      defeated: false,
+      interviewEndedEarly: endInterview,
       saved,
       storage: isFirestoreEnabled() ? "firestore" : "local",
       lastScore: evalResult.total,
@@ -564,105 +739,56 @@ app.post("/api/sessions/:id/answer", answerLimiter, async (req, res) => {
       feedback: finalRes,
       session: serializeSession(session)
     });
+  } catch (err) {
+    console.error("Answer submission failed:", err.message);
+    return res.status(500).json({ error: "Could not process your answer right now. Please retry.", retryable: true });
   }
-
-  if (session.followUpCount < 2) {
-    const usedFallback = evalResult.followUpSource === "bank-fallback" || !evalResult.followUp;
-    const followUpPrompt = evalResult.followUp || currentQ.followUps[session.followUpCount] || "Push deeper on your reasoning—try again.";
-    const followUpSource = usedFallback ? "bank-fallback" : evalResult.followUpSource;
-    // Server alone converts type -> seconds. Missing/invalid type or stored backup -> Explain.
-    const followUpType = usedFallback ? "Explain" : normalizeFollowUpType(evalResult.followUpType);
-    const timeAllowedSeconds = getFollowUpSeconds(followUpType, currentQ.round);
-
-    session.followUpCount += 1;
-    session.isFollowUp = true;
-    session.followUpType = followUpType;
-    session.followUpSource = followUpSource;
-    session.activeTimeAllowedSeconds = timeAllowedSeconds;
-    session.conversation.push({
-      role: "interviewer",
-      text: followUpPrompt,
-      source: followUpSource,
-      followUpType,
-      timeAllowedSeconds
-    });
-    session.activePromptText = followUpPrompt;
-    session.questionStartedAt = Date.now();
-    await saveSession(session);
-    return res.json({
-      outcome: "followup",
-      defeated: false,
-      lastScore: evalResult.total,
-      bestScore: session.bestScore,
-      followUp: followUpPrompt,
-      followUpType,
-      timeAllowedSeconds,
-      followUpSource,
-      evaluator: evalResult.evaluator,
-      session: serializeSession(session)
-    });
-  }
-
-  const finalRes = {
-    id: `att-${crypto.randomUUID().slice(0, 8)}`,
-    ...session.bestResult,
-    bestScore: session.bestScore,
-    defeated: false,
-    conversation: [...session.conversation]
-  };
-  let saved = false;
-  if (req.user) {
-    await recordAttemptOutcome(req.user.id, finalRes, currentQ, false);
-    saved = true;
-  }
-
-  session.questionCompleted = true;
-  await saveSession(session);
-  return res.json({
-    outcome: "completed",
-    defeated: false,
-    saved,
-    storage: isFirestoreEnabled() ? "firestore" : "local",
-    lastScore: evalResult.total,
-    bestScore: session.bestScore,
-    feedback: finalRes,
-    session: serializeSession(session)
-  });
 });
 
 app.post("/api/sessions/:id/next", async (req, res) => {
-  const session = await getSessionById(req.params.id);
-  const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
-  if (!canAccess) {
-    return res.status(404).json({ error: "Battle session not found." });
-  }
-  if (session.index + 1 >= session.queue.length) {
-    return res.status(400).json({ error: "No remaining bosses in this session." });
-  }
+  try {
+    const session = await getSessionById(req.params.id);
+    const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
+    if (!canAccess) {
+      return res.status(404).json({ error: "Battle session not found." });
+    }
+    if (session.index + 1 >= session.queue.length) {
+      return res.status(400).json({ error: "No remaining bosses in this session." });
+    }
 
-  session.index += 1;
-  session.followUpCount = 0;
-  session.bestScore = -1;
-  session.bestResult = null;
-  session.activePromptText = session.queue[session.index].question;
-  session.isFollowUp = false;
-  session.followUpType = null;
-  session.followUpSource = null;
-  session.questionCompleted = false;
-  session.activeTimeAllowedSeconds = getMainQuestionSeconds(session.queue[session.index]);
-  session.conversation = [{ role: "interviewer", text: session.queue[session.index].question }];
-  session.questionStartedAt = Date.now();
-  await saveSession(session);
-  res.json({ session: serializeSession(session) });
+    session.index += 1;
+    session.followUpCount = 0;
+    session.bestScore = -1;
+    session.bestResult = null;
+    session.activePromptText = session.queue[session.index].question;
+    session.isFollowUp = false;
+    session.followUpType = null;
+    session.followUpSource = null;
+    session.questionCompleted = false;
+    session.activeTimeAllowedSeconds = getMainQuestionSeconds(session.queue[session.index]);
+    session.timerStartedAt = null;
+    session.conversation = [{ role: "interviewer", text: session.queue[session.index].question }];
+    session.questionStartedAt = Date.now();
+    await saveSession(session);
+    res.json({ session: serializeSession(session) });
+  } catch (err) {
+    console.error("Failed to advance to next boss:", err.message);
+    res.status(500).json({ error: "Could not advance to the next boss." });
+  }
 });
 
 app.delete("/api/sessions/:id", async (req, res) => {
-  const session = await getSessionById(req.params.id);
-  const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
-  if (canAccess) {
-    await deleteSessionById(req.params.id);
+  try {
+    const session = await getSessionById(req.params.id);
+    const canAccess = session && (session.ownerKey === req.ownerKey || (session.isGuestSession && !req.ownerKey));
+    if (canAccess) {
+      await deleteSessionById(req.params.id);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("Failed to delete session:", err.message);
+    res.status(500).json({ error: "Could not close session." });
   }
-  res.json({ ok: true });
 });
 
 /* =========================================================
@@ -702,16 +828,16 @@ app.post("/api/reports", requireStudent, reportLimiter, async (req, res) => {
 });
 
 /* =========================================================
-   ADMIN REVIEW CONSOLE ROUTES (PROTECTED)
+   ADMIN REVIEW CONSOLE ROUTES (PROTECTED — ADMIN ONLY)
    ========================================================= */
 app.get("/api/admin/overview", requireAdmin, async (_req, res) => {
   try {
-    const [packages, reports] = await Promise.all([
-      getPackagesCatalog(),
+    const [questions, reports] = await Promise.all([
+      getQuestionsCatalog(),
       getQuestionReports()
     ]);
     res.json({
-      packages,
+      questions,
       reports
     });
   } catch (err) {
@@ -719,16 +845,11 @@ app.get("/api/admin/overview", requireAdmin, async (_req, res) => {
   }
 });
 
-app.patch("/api/admin/packages/:id", requireAdmin, async (req, res) => {
-  const status = req.body?.status;
-  if (!["Approved", "Rejected"].includes(status)) {
-    return res.status(400).json({ error: "Status must be Approved or Rejected." });
-  }
-
+app.patch("/api/admin/questions/:id", requireAdmin, async (req, res) => {
   try {
-    const pkg = await updatePackageStatus(req.params.id, status);
-    if (!pkg) return res.status(404).json({ error: "Package not found." });
-    res.json({ package: pkg });
+    const updated = await updateQuestion(req.params.id, req.body || {});
+    if (!updated) return res.status(404).json({ error: "Question not found." });
+    res.json({ question: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

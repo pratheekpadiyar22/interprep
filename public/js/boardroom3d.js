@@ -502,6 +502,12 @@
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+      canvas.addEventListener("webglcontextlost", ev => {
+        ev.preventDefault();
+        threeReady = false;
+        if (onFallback) onFallback(true);
+      }, false);
+
       // Bright Architectural Daylight Rig
       scene.add(new THREE.HemisphereLight(0xf6faff, 0xd8d0c4, 1.08));
 
@@ -780,11 +786,17 @@
     if (global.BoardroomUI) global.BoardroomUI.updateOverlays(camera, threeReady);
   }
 
+  let lastW = 0, lastH = 0;
   function handleResize() {
     if (!threeReady || !renderer || !camera) return;
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    if (w === lastW && h === lastH) return;
+    lastW = w;
+    lastH = h;
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(w, h);
   }
 
   global.Boardroom3D = {

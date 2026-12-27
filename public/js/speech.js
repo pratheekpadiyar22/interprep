@@ -6,14 +6,72 @@
   };
 
   let speechUnlocked = false, cachedVoices = [], recognition = null, isRecording = false, doneTimer = null, speakSeq = 0;
-  let mediaRecorder = null, mediaStream = null, mediaChunks = [], isMediaRecording = false;
-  let currentAudio = null, currentAudioUrl = null;
+  let mediaRecorder = null, mediaStream = null, mediaChunks = [], isMediaRecording = false, abortMediaUpload = false;
+  let currentAudio = null, currentAudioUrl = null, sharedAudio = null, audioUnlocked = false;
+  let micPermissionPending = false, micPermissionTimer = null;
+  const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
   function refreshVoices() { if ("speechSynthesis" in window) cachedVoices = window.speechSynthesis.getVoices() || []; }
   if ("speechSynthesis" in window) { refreshVoices(); window.speechSynthesis.onvoiceschanged = refreshVoices; }
 
+  function setMicPermissionPending(pending) {
+    if (micPermissionTimer) { clearTimeout(micPermissionTimer); micPermissionTimer = null; }
+    if (pending) {
+      micPermissionPending = true;
+    } else {
+      // Short cooldown so focus returning from OS permission dialog doesn't trip blur auto-submit.
+      micPermissionTimer = setTimeout(() => {
+        micPermissionPending = false;
+        micPermissionTimer = null;
+      }, 750);
+    }
+  }
+
+  function isRequestingMicPermission() {
+    return micPermissionPending;
+  }
+
+  function getSharedAudio() {
+    if (!sharedAudio) {
+      sharedAudio = new Audio();
+      sharedAudio.preload = "auto";
+      sharedAudio.setAttribute("playsinline", "");
+      sharedAudio.playsInline = true;
+    }
+    return sharedAudio;
+  }
+
   function unlock() {
-    if (speechUnlocked || !("speechSynthesis" in window)) return;
-    try { const p = new SpeechSynthesisUtterance(""); p.volume = 0; window.speechSynthesis.speak(p); speechUnlocked = true; } catch (_) {}
+    // 1. Unlock Web Speech synthesis
+    if (!speechUnlocked && ("speechSynthesis" in window)) {
+      try {
+        const p = new SpeechSynthesisUtterance("");
+        p.volume = 0;
+        window.speechSynthesis.speak(p);
+        speechUnlocked = true;
+      } catch (_) {}
+    }
+    // 2. Unlock reusable HTML5 <audio> element (critical for async ElevenLabs TTS on Android Chrome)
+    if (!audioUnlocked && typeof Audio !== "undefined") {
+      try {
+        const el = getSharedAudio();
+        el.src = SILENT_WAV_DATA_URI;
+        el.volume = 0.01;
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise
+            .then(() => {
+              audioUnlocked = true;
+              try { el.pause(); el.currentTime = 0; } catch (_) {}
+              el.volume = 1;
+            })
+            .catch(() => { el.volume = 1; });
+        } else {
+          audioUnlocked = true;
+          el.volume = 1;
+        }
+      } catch (_) {}
+    }
   }
 
   function pickVoice(persona) {
@@ -32,8 +90,8 @@
     return String(raw || "")
       // Strip any "Follow-Up #1 (Best: 5/100):" or "Follow-up:" prefix
       .replace(/^\s*follow[\s-]*up\s*#?\d*\s*(\([^)]*\))?\s*[:\-–—]?\s*/i, "")
-      // Strip any leading question code / number like "IB1.", "FP3:", "AU6 -", "Q1.", "1)"
-      .replace(/^\s*(?:(?:IB|FP|AU|Q)\s*\d+|\d+)\s*[\.\):\-–—]\s*/i, "")
+      // Strip any leading question code / number like "IB1.", "FP3:", "AU6 -", "CR2.", "DA4:", "Q1.", "1)"
+      .replace(/^\s*(?:(?:IB|FP|AU|CR|DA|Q)\s*\d+|\d+)\s*[\.\):\-–—]\s*/i, "")
       // Strip score/meta parentheticals like "(Best: 5/100)" or "(5/100)"
       .replace(/\(\s*(?:best\s*:?\s*)?\d+\s*\/\s*100\s*\)/gi, "")
       // Clean currency symbol for natural pronunciation and drop stray UI symbols
@@ -111,31 +169,51 @@
         .then(blob => {
           if (mySeq !== speakSeq || finished) return;
           const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
+          const audio = getSharedAudio();
+          audio.onended = null;
+          audio.onerror = null;
+          audio.src = url;
+          audio.volume = 1;
           currentAudio = audio;
           currentAudioUrl = url;
-          audio.onended = () => {
-            if (currentAudio === audio) {
+
+          const wordCount = spoken.split(/\s+/).filter(Boolean).length;
+          const maxWaitMs = Math.max(8000, Math.min(45000, wordCount * 700 + 5000));
+          doneTimer = setTimeout(() => {
+            if (mySeq === speakSeq && !finished) safeFinish();
+          }, maxWaitMs);
+
+          const cleanupUrl = () => {
+            if (currentAudioUrl === url) {
               try { URL.revokeObjectURL(url); } catch (_) {}
-              currentAudio = null;
               currentAudioUrl = null;
+              currentAudio = null;
             }
+          };
+
+          audio.onended = () => {
+            audio.onended = null;
+            audio.onerror = null;
+            cleanupUrl();
             safeFinish();
           };
           audio.onerror = () => {
-            if (currentAudio === audio) {
-              try { URL.revokeObjectURL(url); } catch (_) {}
-              currentAudio = null;
-              currentAudioUrl = null;
-            }
+            audio.onended = null;
+            audio.onerror = null;
+            cleanupUrl();
+            if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
             speakWithBrowser(spoken, persona, mySeq, safeFinish);
           };
-          audio.play().catch(() => {
-            try { URL.revokeObjectURL(url); } catch (_) {}
-            currentAudio = null;
-            currentAudioUrl = null;
-            speakWithBrowser(spoken, persona, mySeq, safeFinish);
-          });
+          const p = audio.play();
+          if (p && typeof p.catch === "function") {
+            p.catch(() => {
+              audio.onended = null;
+              audio.onerror = null;
+              cleanupUrl();
+              if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
+              speakWithBrowser(spoken, persona, mySeq, safeFinish);
+            });
+          }
         })
         .catch(() => {
           if (mySeq !== speakSeq || finished) return;
@@ -147,11 +225,35 @@
     speakWithBrowser(spoken, persona, mySeq, safeFinish);
   }
 
-  function stop() {
+  function cancelMic() {
+    setMicPermissionPending(false);
+    if (isMediaRecording && mediaRecorder) {
+      abortMediaUpload = true;
+      try { mediaRecorder.stop(); } catch (_) {}
+      isMediaRecording = false;
+      mediaChunks = [];
+      releaseMediaStream();
+    } else if (mediaStream) {
+      releaseMediaStream();
+    }
+    if (isRecording && recognition) {
+      try { recognition.abort(); } catch (_) {}
+      isRecording = false;
+    }
+    setMicUi(false);
+  }
+
+  function stop(cancelActiveMic = false) {
     speakSeq += 1;
     if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
     if (currentAudio) {
-      try { currentAudio.pause(); currentAudio.src = ""; } catch (_) {}
+      try {
+        currentAudio.onended = null;
+        currentAudio.onerror = null;
+        currentAudio.pause();
+        currentAudio.removeAttribute("src");
+        currentAudio.load?.();
+      } catch (_) {}
       currentAudio = null;
     }
     if (currentAudioUrl) {
@@ -159,6 +261,7 @@
       currentAudioUrl = null;
     }
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (cancelActiveMic) cancelMic();
   }
 
   function setMicUi(active, label) {
@@ -194,24 +297,34 @@
       return;
     }
     try {
+      setMicPermissionPending(true);
       mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
       if (onError) {
         onError(
           err?.name === "NotAllowedError"
-            ? "Microphone permission denied. Allow mic access in your browser address bar."
+            ? "Microphone permission denied. Allow mic access in your browser settings."
             : "Could not access your microphone."
         );
       }
       return;
+    } finally {
+      setMicPermissionPending(false);
     }
 
-    const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+    const preferredTypes = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4;codecs=mp4a.40.2",
+      "audio/mp4",
+      "audio/ogg;codecs=opus"
+    ];
     const mimeType = preferredTypes.find(t => {
       try { return window.MediaRecorder.isTypeSupported(t); } catch (_) { return false; }
     }) || "";
 
     mediaChunks = [];
+    abortMediaUpload = false;
     try {
       mediaRecorder = mimeType ? new window.MediaRecorder(mediaStream, { mimeType }) : new window.MediaRecorder(mediaStream);
     } catch (_) {
@@ -224,20 +337,36 @@
       if (ev.data && ev.data.size > 0) mediaChunks.push(ev.data);
     };
 
+    mediaRecorder.onerror = () => {
+      releaseMediaStream();
+      isMediaRecording = false;
+      mediaChunks = [];
+      setMicUi(false);
+      if (onError) onError("Audio recording interrupted. Please try again.");
+    };
+
     mediaRecorder.onstop = async () => {
+      const wasAborted = abortMediaUpload;
+      abortMediaUpload = false;
       const actualMime = mediaRecorder?.mimeType || mimeType || "audio/webm";
+      const chunks = mediaChunks;
+      mediaChunks = [];
       releaseMediaStream();
       isMediaRecording = false;
 
-      if (!mediaChunks.length) {
+      if (wasAborted) {
+        setMicUi(false);
+        return;
+      }
+
+      if (!chunks.length) {
         setMicUi(false);
         if (onError) onError("No audio captured. Please try speaking again.");
         return;
       }
 
-      const blob = new Blob(mediaChunks, { type: actualMime });
-      mediaChunks = [];
-      if (blob.size < 2000) {
+      const blob = new Blob(chunks, { type: actualMime });
+      if (blob.size < 500) {
         setMicUi(false);
         if (onError) onError("Recording was too short. Hold and speak your answer before stopping.");
         return;
@@ -262,17 +391,33 @@
 
     isMediaRecording = true;
     setMicUi(true, "⏹ Stop & Transcribe");
-    mediaRecorder.start(250);
+    try {
+      mediaRecorder.start(250);
+    } catch (_) {
+      releaseMediaStream();
+      isMediaRecording = false;
+      setMicUi(false);
+      if (onError) onError("Could not start audio recording.");
+    }
   }
 
   function toggleMic(onError) {
     unlock();
     // Release interviewer TTS before listening so the mic captures cleanly.
-    stop();
+    stop(false);
 
     // Stop active MediaRecorder fallback if currently recording.
     if (isMediaRecording && mediaRecorder) {
-      try { mediaRecorder.stop(); } catch (_) { isMediaRecording = false; releaseMediaStream(); setMicUi(false); }
+      try {
+        if (typeof mediaRecorder.requestData === "function" && mediaRecorder.state === "recording") {
+          mediaRecorder.requestData();
+        }
+        mediaRecorder.stop();
+      } catch (_) {
+        isMediaRecording = false;
+        releaseMediaStream();
+        setMicUi(false);
+      }
       return;
     }
 
@@ -300,6 +445,7 @@
     recognition.interimResults = true;
 
     recognition.onstart = () => {
+      setMicPermissionPending(false);
       isRecording = true;
       setMicUi(true, "⏹ Stop Mic");
     };
@@ -315,19 +461,20 @@
     };
 
     recognition.onerror = ev => {
+      setMicPermissionPending(false);
       const code = ev?.error || "";
       if (code === "not-allowed" || code === "audio-capture") {
         if (onError) {
           onError(
             code === "not-allowed"
-              ? "Microphone permission denied. Allow mic access in your browser address bar."
+              ? "Microphone permission denied. Allow mic access in your browser settings."
               : "No microphone detected. Check your audio input device."
           );
         }
         return;
       }
       // Browser Web Speech often fails with "network" or "service-not-allowed" (e.g. Brave / offline SR).
-      // Automatically switch to MediaRecorder + Gemini server-side transcription!
+      // Automatically switch to MediaRecorder + server-side AI transcription!
       if ((code === "network" || code === "service-not-allowed") && !switchedToFallback) {
         switchedToFallback = true;
         try { recognition.abort(); } catch (_) {}
@@ -341,17 +488,20 @@
     };
 
     recognition.onend = () => {
+      setMicPermissionPending(false);
       isRecording = false;
       if (!switchedToFallback) setMicUi(false);
     };
 
     try {
+      setMicPermissionPending(true);
       recognition.start();
     } catch (_) {
+      setMicPermissionPending(false);
       isRecording = false;
       startMediaRecorderFallback(onError);
     }
   }
 
-  global.SpeechEngine = { PERSONAS, unlock, speak, stop, toggleMic, cleanForSpeech };
+  global.SpeechEngine = { PERSONAS, unlock, speak, stop, cancelMic, toggleMic, cleanForSpeech, isRequestingMicPermission };
 })(window);

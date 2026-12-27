@@ -1,8 +1,12 @@
 const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
-const CACHE_DIR = path.join(__dirname, "data", "tts-cache");
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const CACHE_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), "tts-cache")
+  : path.join(__dirname, "data", "tts-cache");
 const memCache = new Map();
 const MAX_MEM_CACHE = 80;
 

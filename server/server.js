@@ -874,8 +874,12 @@ app.get("*", (_req, res) => {
   res.sendFile(path.join(publicDir, "index.html"));
 });
 
-app.listen(PORT, () => {
-  const fb = getFirebaseStatus();
-  console.log(`Interview Boss Fights full-stack server running at http://localhost:${PORT}`);
-  console.log(`Storage: ${fb.firestoreEnabled ? "Firestore (per-student isolation)" : "Local JSON fallback"} | Google Sign-In: ${fb.googleAuthEnabled ? "enabled" : "not configured yet"}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    const fb = getFirebaseStatus();
+    console.log(`Interview Boss Fights full-stack server running at http://localhost:${PORT}`);
+    console.log(`Storage: ${fb.firestoreEnabled ? "Firestore (per-student isolation)" : "Local JSON fallback"} | Google Sign-In: ${fb.googleAuthEnabled ? "enabled" : "not configured yet"}`);
+  });
+}
+
+module.exports = app;

@@ -3,6 +3,7 @@ const path = require("path");
 
 const DATA_DIR = path.join(__dirname, "data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 const TRACKS_DEFAULT = [
   {
@@ -115,6 +116,10 @@ function createEmptyDb() {
 }
 
 function ensureDb() {
+  if (IS_SERVERLESS) {
+    // Vercel / serverless filesystem is read-only; Firestore is used in production.
+    return createEmptyDb();
+  }
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
@@ -146,6 +151,7 @@ function ensureDb() {
 let dbCache = ensureDb();
 
 function persist() {
+  if (IS_SERVERLESS) return;
   const tmpPath = `${DB_PATH}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(dbCache, null, 2), "utf8");
   fs.renameSync(tmpPath, DB_PATH);

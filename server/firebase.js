@@ -34,20 +34,37 @@ function parseServiceAccountJson(raw, sourceName) {
   let text = String(raw || "").trim();
   if (!text) return null;
 
-  // Some hosting dashboards wrap pasted JSON values in outer quotes.
+  // Strip accidental "FIREBASE_SERVICE_ACCOUNT=" prefix if pasted from .env.
+  if (text.startsWith(`${sourceName}=`)) {
+    text = text.slice(sourceName.length + 1).trim();
+  }
+
+  // Strip UTF-8 BOM if present.
+  if (text.charCodeAt(0) === 0xfeff) {
+    text = text.slice(1).trim();
+  }
+
   const tryParse = str => {
     try {
-      return { ok: true, value: JSON.parse(str) };
-    } catch {
-      return { ok: false, value: null };
+      return { ok: true, value: JSON.parse(str), err: null };
+    } catch (e) {
+      return { ok: false, value: null, err: e?.message || "parse error" };
     }
   };
 
   let parsed = tryParse(text);
+
+  // Handle outer wrapping quotes (single or double).
   if (!parsed.ok && ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith('"') && text.endsWith('"')))) {
     const unwrapped = text.slice(1, -1).trim();
     parsed = tryParse(unwrapped);
     if (parsed.ok) text = unwrapped;
+  }
+
+  // Handle double-encoded JSON string (e.g. "\"{\\\"type\\\":...}\"").
+  if (parsed.ok && typeof parsed.value === "string") {
+    const inner = tryParse(parsed.value.trim());
+    if (inner.ok) parsed = inner;
   }
 
   // Handle hosting panels that expand "\n" inside private_key into literal newlines.
@@ -59,9 +76,20 @@ function parseServiceAccountJson(raw, sourceName) {
     parsed = tryParse(repaired);
   }
 
+  // Handle base64-encoded JSON if provided.
+  if (!parsed.ok && /^[A-Za-z0-9+/=\s]+$/.test(text) && text.length > 100) {
+    try {
+      const decoded = Buffer.from(text.replace(/\s+/g, ""), "base64").toString("utf8").trim();
+      if (decoded.startsWith("{")) {
+        parsed = tryParse(decoded);
+      }
+    } catch (_) {}
+  }
+
   if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
-    // Never log raw JSON or secret contents.
-    throw new Error(`${sourceName} is not valid JSON.`);
+    // Safe structural diagnostic only — NEVER log raw JSON, snippets, or secret values!
+    const diag = `len=${text.length}, startsBrace=${text.startsWith("{")}, endsBrace=${text.endsWith("}")}`;
+    throw new Error(`${sourceName} is not valid JSON (${diag}).`);
   }
 
   const acct = parsed.value;

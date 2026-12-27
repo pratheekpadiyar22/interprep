@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Security Rules for project: interprep-c9ccf
+// - Students can READ only their own records (matched by UID / ownerKey).
+// - ONLY the Node.js server (Firebase Admin SDK) can WRITE scores, attempts,
+//   sessions, rematches, reports, and questions.
+// - Expected points, core errors, and model answers in `questions` are server-only.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if request.auth != null && resource.data.ownerKey == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /attempts/{attemptId} {
+      allow read: if request.auth != null && resource.data.ownerKey == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /rematches/{rematchId} {
+      allow read: if request.auth != null && resource.data.ownerKey == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /reports/{reportId} {
+      allow read: if request.auth != null && resource.data.ownerKey == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Questions (with expected points, core errors, model answers) and tracks: server-only.
+    match /questions/{questionId} {
+      allow read, write: if false;
+    }
+
+    match /tracks/{trackId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

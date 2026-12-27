@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef3fa" />
+  <title>Interview Boss Fights — Placement Interview Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/screens.css" />
+  <link rel="stylesheet" href="/css/boardroom.css" />
+  <style>
+    .entrance-overlay.active { pointer-events:none; }
+    #btn-skip-entrance { pointer-events:auto; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
+  <script src="/js/api.js" defer></script>
+  <script src="/js/speech.js" defer></script>
+  <script src="/js/screens.js" defer></script>
+  <script src="/js/boardroom-ui.js" defer></script>
+  <script src="/js/boardroom3d.js" defer></script>
+  <script src="/js/app.js" defer></script>
+</head>
+<body>
+
+  
+
+  <canvas id="boardroom-canvas"></canvas>
+  <div class="entrance-overlay" id="entrance-overlay">
+    <div class="entrance-callout">
+      <div class="callout-line-1" id="callout-line-1">Entering Interview Shortly</div>
+      <div class="callout-line-2" id="callout-line-2">Boardroom Doors Opening</div>
+    </div>
+    <button class="btn btn-skip-entrance" id="btn-skip-entrance" type="button">Skip →</button>
+  </div>
+
+
+  <!-- 2D Boardroom Fallback -->
+  <div id="boardroom-2d">
+    <div class="boardroom-2d-stage">
+      <div class="badge badge-gold" id="p2d-stage-label">2D Cel-Shaded Entrance</div>
+      <div class="panel-2d-row">
+        <div class="persona-2d-card" id="p2d-hr">
+          <div class="persona-2d-avatar">HR</div>
+          <div class="persona-2d-name">Rohan Kulkarni</div>
+          <div class="persona-2d-desc">HR · Soothing &amp; reassuring</div>
+        </div>
+        <div class="persona-2d-card" id="p2d-banker">
+          <div class="persona-2d-avatar">IB</div>
+          <div class="persona-2d-name">Daniel Mercer</div>
+          <div class="persona-2d-desc">Banker · Brisk &amp; analytical</div>
+        </div>
+        <div class="persona-2d-card" id="p2d-audit">
+          <div class="persona-2d-avatar">AU</div>
+          <div class="persona-2d-name">Vikram Deshmukh</div>
+          <div class="persona-2d-desc">Audit Expert · Deep &amp; sceptical</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scene-scrim" id="scene-scrim"></div>
+
+  <!-- 3D-Projected Name Tags & Screen-Fitted Linking Cloud -->
+  <div id="three-overlays">
+    <div class="name-tag-3d" id="tag-hr">
+      <span class="tag-role-dot" style="background:#0d9488;"></span>
+      <span>HR · Rohan Kulkarni</span>
+    </div>
+    <div class="name-tag-3d" id="tag-banker">
+      <span class="tag-role-dot" style="background:#2563eb;"></span>
+      <span>Banker · Daniel Mercer</span>
+    </div>
+    <div class="name-tag-3d" id="tag-audit">
+      <span class="tag-role-dot" style="background:#ff3b30;"></span>
+      <span>Audit Expert · Vikram Deshmukh</span>
+    </div>
+
+    <div class="question-cloud-wrap" id="question-cloud">
+      <div class="question-cloud-card">
+        <div class="cloud-header-row">
+          <span class="cloud-speaker-pill" id="cloud-speaker-pill">HR · Rohan Kulkarni</span>
+        </div>
+        <div class="question-text" id="active-question-text">Loading question...</div>
+        <div class="cloud-footer-row">
+          <span id="followups-left-label">Follow-ups left: 2</span>
+          <button class="btn btn-sm btn-compact" onclick="reportCurrentQuestion()">⚑ Report</button>
+        </div>
+      </div>
+      <div class="cloud-tail" id="cloud-tail">
+        <div class="cloud-dot lg"></div>
+        <div class="cloud-dot md"></div>
+        <div class="cloud-dot sm"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Persistent Liquid Glass Navbar -->
+  <header class="glass-nav-wrap" id="navbar-wrap">
+    <nav class="glass-nav" id="liquid-navbar" aria-label="Main navigation">
+      <div class="nav-brand" onclick="navigateTo('home')">
+        <div class="brand-mark">IB</div>
+        <span class="brand-name">Boss Fights</span>
+      </div>
+
+      <div class="nav-links-container" id="nav-links">
+        <div id="nav-focus-pointer"></div>
+        <button class="nav-link active" data-page="home" onclick="navigateTo('home')">Home</button>
+        <button class="nav-link" data-page="tracks" onclick="navigateTo('tracks')">Tracks</button>
+        <button class="nav-link" data-page="boardroom" onclick="navigateTo('boardroom')">Boardroom</button>
+        <button class="nav-link" data-page="feedback" onclick="navigateTo('feedback')">Feedback</button>
+        <button class="nav-link" data-page="report" onclick="navigateTo('report')">Report</button>
+        <button class="nav-link" data-page="admin" onclick="navigateTo('admin')">Admin</button>
+      </div>
+
+      <div class="nav-actions" id="nav-auth-area">
+        <button class="btn btn-gold btn-sm" onclick="openSignInModal()">Sign In</button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- Clear-Glass Sign-In Modal -->
+  <div class="modal-backdrop" id="signin-modal" onclick="handleBackdropClick(event, 'signin-modal')">
+    <div class="glass-modal" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+      <button class="modal-close" onclick="closeSignInModal()" aria-label="Close sign in">✕</button>
+      <div class="badge badge-gold modal-badge">Candidate Access</div>
+      <h2 id="signin-title" class="modal-title">Unlock the Executive Door</h2>
+      <p class="modal-sub">Sign in with Google to save your attempts, rematches, and reports privately. Each student sees only their own.</p>
+
+      <button type="button" class="btn btn-gold btn-full" id="btn-google-signin" onclick="handleGoogleSignIn()">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.4z"/>
+          <path fill="currentColor" d="M12 22c2.8 0 5.1-.9 6.8-2.5l-3.2-2.5c-.9.6-2.1 1-3.6 1-2.8 0-5.1-1.9-6-4.4H2.7v2.6C4.4 19.6 7.9 22 12 22z"/>
+          <path fill="currentColor" d="M6 13.6c-.2-.6-.3-1.1-.3-1.6s.1-1 .3-1.6V7.8H2.7C2.1 9.1 1.8 10.5 1.8 12s.3 2.9.9 4.2l3.3-2.6z"/>
+          <path fill="currentColor" d="M12 6c1.5 0 2.9.5 4 1.5l3-3C17.1 2.9 14.8 2 12 2 7.9 2 4.4 4.4 2.7 7.8L6 10.4C6.9 7.9 9.2 6 12 6z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <p id="auth-config-note" style="font-size:0.74rem;color:var(--text-dim);margin-top:10px;text-align:center;line-height:1.4;"></p>
+
+      <div id="demo-signin-section">
+        <div class="divider-text">or continue with email</div>
+
+        <div id="email-auth-tabs" style="display:flex;gap:6px;margin-bottom:12px;">
+          <button type="button" class="btn btn-sm btn-warm" id="tab-email-signin" style="flex:1;" onclick="setEmailAuthMode('signin')">Sign In</button>
+          <button type="button" class="btn btn-sm" id="tab-email-signup" style="flex:1;" onclick="setEmailAuthMode('signup')">Create Account</button>
+        </div>
+
+        <form onsubmit="handleSignInSubmit(event)">
+          <div class="form-group" id="email-name-group">
+            <label class="form-label" for="signin-name">Full Name</label>
+            <input class="form-input" id="signin-name" type="text" placeholder="Your name" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="signin-email">College or Placement Email</label>
+            <input class="form-input" id="signin-email" type="email" placeholder="you@college.edu" required />
+          </div>
+          <div class="form-group" id="email-password-group" style="display:none;">
+            <label class="form-label" for="signin-password">Password</label>
+            <input class="form-input" id="signin-password" type="password" placeholder="At least 6 characters" minlength="6" autocomplete="current-password" />
+          </div>
+          <button type="submit" class="btn btn-full" id="btn-email-submit">Sign In with Email</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <main>
+    <!-- 1. HOME (Minimal Scrollable Corporate Alley) -->
+    <section class="page-view active" id="view-home">
+      <div class="alley-scroll-track" id="alley-scroll-track">
+        <div class="home-sticky-stage" id="home-sticky-stage">
+          <div class="hero-left-block" id="hero-left-block">
+            <h1 class="hero-title">Face the Panel. <span>Defeat</span> the Question.</h1>
+            <p class="hero-subtitle">
+              Scroll slowly through the corporate alley to enter the boardroom.
+            </p>
+            <div class="hero-cta-row">
+              <button class="btn btn-gold" id="hero-start-btn" onclick="handleStartButton()">Start →</button>
+              <button class="btn btn-warm" id="hero-signin-btn" onclick="openSignInModal()">Sign In</button>
+              <button class="btn" onclick="toggle2DMode()">2D / 3D</button>
+            </div>
+            <div class="hero-status-row">
+              <div class="door-status-pill" id="door-status-pill">
+                <span>🔒</span>
+                <span>Door Locked · Sign In to Unlock</span>
+              </div>
+              <span class="scroll-hint" aria-hidden="true">Scroll ↓</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. TRACKS -->
+    <section class="page-view" id="view-tracks">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Select Your Track</h2>
+          <p class="section-sub">Launch sub-tracks are open now. Pick a sub-track, round mode, and difficulty.</p>
+        </div>
+        <span class="badge badge-gold" id="selected-track-pill">Selected: Investment Banking</span>
+      </div>
+
+      <div class="tracks-grid" id="tracks-grid"></div>
+
+      <div class="solid-card config-bar">
+        <div class="form-group no-margin">
+          <label class="form-label" for="round-select">Session Mode / Round</label>
+          <select class="form-select" id="round-select">
+            <option value="Full">Full Session (HR → Technical → Case)</option>
+            <option value="HR">HR Round Only</option>
+            <option value="Technical">Technical Round Only</option>
+            <option value="Case">Case Round Only</option>
+          </select>
+        </div>
+        <div class="form-group no-margin">
+          <label class="form-label" for="difficulty-select">Boss Difficulty</label>
+          <select class="form-select" id="difficulty-select">
+            <option value="Standard">Standard (Analyst / Campus)</option>
+            <option value="Tough">Tough (Shortlist Round)</option>
+            <option value="Stress">Stress (Partner / VP Grill)</option>
+          </select>
+        </div>
+        <button class="btn btn-gold" onclick="startInterviewSession()">Begin Boss Fight →</button>
+      </div>
+    </section>
+
+    <!-- 3. BOARDROOM -->
+    <section class="page-view" id="view-boardroom">
+      <div class="battle-topbar" id="battle-topbar">
+        <div class="battle-meta-group">
+          <span class="badge badge-gold" id="battle-meta-label">Investment Banking · HR</span>
+          <span class="battle-boss-name" id="battle-boss-name">HR Round</span>
+        </div>
+        <div class="battle-utility-btns">
+          <button class="btn btn-sm" id="btn-mute-voice" onclick="toggleMuteVoice()">🔊 Voice On</button>
+          <button class="btn btn-sm" onclick="toggle2DMode()">2D / 3D</button>
+          <button class="btn btn-sm btn-danger" onclick="exitInterviewToTracks()">Leave</button>
+        </div>
+      </div>
+
+      <!-- Separate Translucent Animated Health Bar & Timer Widgets -->
+      <div class="boss-hud-strip" id="boss-hud-strip" style="display:none;">
+        <div class="boss-health-hud" id="boss-health-hud" aria-label="Interviewer health">
+          <span class="hp-heart" aria-hidden="true">♥</span>
+          <div class="hp-body">
+            <div class="hp-label-row">
+              <span class="hp-title">Interviewer Health</span>
+              <span class="hp-num" id="boss-hp-text">100 HP</span>
+            </div>
+            <div class="hp-track">
+              <div class="hp-ghost" id="boss-hp-ghost" style="width:100%;"></div>
+              <div class="hp-fill" id="boss-hp-fill" style="width:100%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="boss-timer-hud reading" id="boss-timer-hud" aria-label="Question countdown timer">
+          <div class="timer-ring-wrap">
+            <svg class="timer-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="timer-ring-track" cx="22" cy="22" r="18"></circle>
+              <circle class="timer-ring-progress" id="timer-ring-progress" cx="22" cy="22" r="18"></circle>
+            </svg>
+            <span class="timer-ring-time" id="timer-ring-time">02:00</span>
+          </div>
+          <div class="timer-meta">
+            <span class="timer-label" id="timer-kind-label">Medium</span>
+            <span class="timer-sub" id="battle-timer">Reading aloud...</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="boardroom-idle-notice" class="solid-card idle-notice">
+        <h3 class="card-heading">No Active Boss Battle</h3>
+        <p class="idle-copy">Select a track and launch a session to face the 3D panel.</p>
+        <button class="btn btn-gold" onclick="navigateTo('tracks')">Choose a Track</button>
+      </div>
+
+      <div class="battle-bottom" id="boardroom-active-hud">
+        <div class="answer-box" id="answer-box">
+          <label class="form-label answer-label" for="answer-input">
+            <span>Your Answer (Push-to-talk transcript is editable before marking)</span>
+            <span id="deliberation-status" class="deliberation-status"></span>
+          </label>
+          <textarea class="form-textarea" id="answer-input" rows="2" placeholder="Type your structured answer here, or tap Speak to transcribe by voice..."></textarea>
+          <div class="answer-controls">
+            <div class="battle-utility-btns">
+              <button class="btn btn-sm mic-btn" id="btn-mic" onclick="toggleSpeechRecognition()">🎤 Speak</button>
+              <button class="btn btn-sm" onclick="replayQuestionAudio()">↻ Replay Voice</button>
+            </div>
+            <button class="btn btn-gold" id="btn-submit-answer" onclick="submitBattleAnswer()">Submit to Panel</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. FEEDBACK -->
+    <section class="page-view" id="view-feedback">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Panel Feedback</h2>
+          <p class="section-sub" id="feedback-sub">Criterion-by-criterion marking against the locked rubric.</p>
+        </div>
+        <div class="battle-utility-btns" id="feedback-actions"></div>
+      </div>
+
+      <div id="feedback-empty" class="solid-card center-card">
+        <p class="empty-copy">Submit an answer in the Boardroom to unlock criterion scores and the model answer.</p>
+        <button class="btn btn-gold" onclick="navigateTo('tracks')">Go to Tracks</button>
+      </div>
+
+      <div class="feedback-grid" id="feedback-content" style="display:none;">
+        <div class="solid-card">
+          <div class="score-header">
+            <div>
+              <div class="score-caption">Weighted Boss Score</div>
+              <div class="score-big" id="fb-total-score">0 / 100</div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+              <span class="badge" id="fb-outcome-badge">Outcome</span>
+              <span class="badge" id="fb-evaluator-badge" style="display:none;font-size:0.68rem;">Evaluator</span>
+            </div>
+          </div>
+          <div id="fb-cap-notice" class="cap-notice"></div>
+          <div id="fb-criteria-list"></div>
+        </div>
+
+        <div class="feedback-side-col">
+          <div class="solid-card">
+            <h3 class="card-heading">Missed Points</h3>
+            <ul id="fb-missed-list" class="missed-list"></ul>
+          </div>
+          <div class="solid-card">
+            <h3 class="card-heading">Unlocked Model Answer</h3>
+            <p id="fb-model-answer" class="model-answer-copy"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. REPORT -->
+    <section class="page-view" id="view-report">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Performance Report</h2>
+          <p class="section-sub">Your private skill profile, weak areas, attempt history, and scheduled rematches.</p>
+        </div>
+        <div class="battle-utility-btns">
+          <span class="badge badge-gold" id="rep-storage-badge" style="display:none;">🔒 Private</span>
+          <button class="btn btn-gold btn-sm" onclick="navigateTo('tracks')">New Boss Session</button>
+        </div>
+      </div>
+
+      <div id="report-auth-guard" class="solid-card center-card" style="display:none;">
+        <h3 class="card-heading">Sign In to View Your Private Report</h3>
+        <p class="empty-copy">Every student sees only their own attempts, rematches, and reports stored securely in Firestore.</p>
+        <button class="btn btn-gold" onclick="openSignInModal()">Continue with Google →</button>
+      </div>
+
+      <div id="report-content">
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-val" id="rep-total-attempts">0</div>
+            <div class="stat-label">Bosses Fought</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="rep-pass-rate">0%</div>
+            <div class="stat-label">Defeat Rate (70+ Score)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="rep-weakest">—</div>
+            <div class="stat-label">Priority Weak Area</div>
+          </div>
+        </div>
+
+        <div class="feedback-grid">
+          <div class="solid-card">
+            <h3 class="card-heading">Criterion Skill Chart</h3>
+            <div id="rep-skill-bars"></div>
+          </div>
+          <div class="solid-card">
+            <h3 class="card-heading">Rematches Queue (Failed Bosses)</h3>
+            <div id="rep-rematches"></div>
+          </div>
+        </div>
+
+        <div class="solid-card history-card">
+          <h3 class="card-heading">Attempt History</h3>
+          <div id="rep-history"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. ADMIN -->
+    <section class="page-view" id="view-admin">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Admin Review Console</h2>
+          <p class="section-sub">Approve AI-generated question packages and resolve student reports.</p>
+        </div>
+        <span class="badge badge-gold">2-Pass AI Checker Enabled</span>
+      </div>
+
+      <div class="feedback-grid">
+        <div class="solid-card">
+          <h3 class="card-heading">Question Package Review Queue</h3>
+          <div id="admin-packages-list"></div>
+        </div>
+        <div class="solid-card">
+          <h3 class="card-heading">Student Reports</h3>
+          <div id="admin-reports-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  
+
+</body>
+</html>

@@ -366,6 +366,72 @@ async function saveGeneratedQuestion(questionObj, ownerKey = null) {
   return record;
 }
 
+async function updateQuestion(id, patch) {
+  const allowed = {};
+  if (typeof patch.question === "string" && patch.question.trim()) allowed.question = patch.question.trim();
+  if (["Easy", "Medium", "Hard"].includes(patch.difficulty)) allowed.difficulty = patch.difficulty;
+  if (Array.isArray(patch.expectedPoints)) {
+    allowed.expectedPoints = patch.expectedPoints.map(x => String(x || "").trim()).filter(Boolean);
+  }
+  if (typeof patch.coreError === "string") allowed.coreError = patch.coreError.trim();
+  if (typeof patch.modelAnswer === "string" && patch.modelAnswer.trim()) allowed.modelAnswer = patch.modelAnswer.trim();
+  if (Array.isArray(patch.followUps)) {
+    allowed.followUps = patch.followUps.map(x => String(x || "").trim()).filter(Boolean).slice(0, 2);
+  }
+  allowed.updatedAt = new Date().toISOString();
+
+  if (isFirestoreEnabled()) {
+    const ref = getFirestore().collection("questions").doc(id);
+    const snap = await ref.get();
+    if (!snap.exists) return null;
+    const merged = { ...snap.data(), ...allowed, id };
+    merged.mainTimeSeconds = getMainQuestionSeconds(merged);
+    await ref.set(merged, { merge: true });
+    return merged;
+  }
+
+  const db = getDb();
+  const q = db.questions.find(x => x.id === id);
+  if (!q) return null;
+  Object.assign(q, allowed);
+  persist();
+  return q;
+}
+
+async function checkAndIncrementDailySubmission(uid, maxPerDay = 30) {
+  const id = assertOwnerKey(uid);
+  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD (UTC)
+
+  if (isFirestoreEnabled()) {
+    const fsDb = getFirestore();
+    const ref = fsDb.collection("users").doc(id);
+    return fsDb.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const data = snap.exists ? snap.data() : {};
+      const prev = data.dailySubmissions || { date: today, count: 0 };
+      const currentCount = prev.date === today ? Number(prev.count || 0) : 0;
+      if (currentCount >= maxPerDay) {
+        return { allowed: false, count: currentCount, limit: maxPerDay };
+      }
+      const nextCount = currentCount + 1;
+      tx.set(ref, { dailySubmissions: { date: today, count: nextCount } }, { merge: true });
+      return { allowed: true, count: nextCount, limit: maxPerDay };
+    });
+  }
+
+  const db = getDb();
+  let u = db.users.find(x => x.id === id);
+  if (!u) { u = { id }; db.users.push(u); }
+  const prev = u.dailySubmissions || { date: today, count: 0 };
+  const currentCount = prev.date === today ? Number(prev.count || 0) : 0;
+  if (currentCount >= maxPerDay) {
+    return { allowed: false, count: currentCount, limit: maxPerDay };
+  }
+  u.dailySubmissions = { date: today, count: currentCount + 1 };
+  persist();
+  return { allowed: true, count: currentCount + 1, limit: maxPerDay };
+}
+
 module.exports = {
   REPORT_CRITERIA,
   computeReportSummary,
@@ -385,6 +451,6 @@ module.exports = {
   getTracksCatalog,
   getQuestionsCatalog,
   saveGeneratedQuestion,
-  getPackagesCatalog,
-  updatePackageStatus
+  updateQuestion,
+  checkAndIncrementDailySubmission
 };

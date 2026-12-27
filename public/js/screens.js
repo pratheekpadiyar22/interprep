@@ -127,30 +127,46 @@
   }
 
   function renderAdmin(data) {
-    document.getElementById("admin-packages-list").innerHTML = (data.packages || []).map(p => `
-      <div class="list-item">
-        <div>
-          <div style="font-weight:600;">${p.subTrack} · ${p.round} (${p.difficulty})</div>
-          <div style="font-size:0.83rem;color:var(--text-muted);margin-top:4px;">${p.question}</div>
-          <div style="font-size:0.75rem;color:var(--gold-text);font-weight:600;margin-top:4px;">${p.checkerPass}</div>
-        </div>
-        <div style="display:flex;gap:6px;">
-          ${p.status === "Pending Review"
-            ? `<button class="btn btn-gold btn-sm" onclick="updatePackageStatus('${p.id}','Approved')">Approve</button><button class="btn btn-danger btn-sm" onclick="updatePackageStatus('${p.id}','Rejected')">Reject</button>`
-            : `<span class="badge ${p.status === "Approved" ? "badge-success" : "badge-danger"}">${p.status}</span>`}
-        </div>
-      </div>`).join("");
+    const qEl = document.getElementById("admin-questions-list");
+    if (qEl) {
+      const qs = data.questions || [];
+      qEl.innerHTML = qs.length
+        ? qs.map(q => `
+          <div class="list-item" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:0.84rem;">${q.id} · ${q.subTrack} · ${q.round} (${q.difficulty})${q.aiGenerated ? " · AI" : ""}</strong>
+              <button class="btn btn-sm" onclick="toggleAdminEdit('${q.id}')">Edit</button>
+            </div>
+            <div style="font-size:0.82rem;color:var(--text-muted);">${q.question}</div>
+            <div id="admin-edit-${q.id}" style="display:none;gap:8px;flex-direction:column;margin-top:4px;">
+              <textarea class="form-textarea" id="ae-q-${q.id}" rows="2">${String(q.question || "").replace(/</g, "&lt;")}</textarea>
+              <select class="form-select" id="ae-diff-${q.id}">
+                <option value="Easy" ${q.difficulty === "Easy" ? "selected" : ""}>Easy</option>
+                <option value="Medium" ${q.difficulty === "Medium" ? "selected" : ""}>Medium</option>
+                <option value="Hard" ${q.difficulty === "Hard" ? "selected" : ""}>Hard</option>
+              </select>
+              <textarea class="form-textarea" id="ae-ma-${q.id}" rows="2" placeholder="Model answer">${String(q.modelAnswer || "").replace(/</g, "&lt;")}</textarea>
+              <button class="btn btn-gold btn-sm" onclick="saveAdminQuestion('${q.id}')">Save Changes</button>
+            </div>
+          </div>`).join("")
+        : "<p style='color:var(--text-muted);font-size:0.88rem;'>No questions loaded.</p>";
+    }
 
-    document.getElementById("admin-reports-list").innerHTML = (data.reports || []).map(r => `
-      <div class="list-item">
-        <div>
-          <div style="font-weight:600;">Question ID: ${r.questionId}</div>
-          <div style="font-size:0.82rem;color:var(--text-muted);margin-top:3px;">${r.reason}</div>
-        </div>
-        ${r.status === "Open"
-          ? `<button class="btn btn-sm" onclick="resolveReport('${r.id}')">Resolve</button>`
-          : "<span class='badge badge-success'>Resolved</span>"}
-      </div>`).join("");
+    const repEl = document.getElementById("admin-reports-list");
+    if (repEl) {
+      repEl.innerHTML = (data.reports || []).length
+        ? data.reports.map(r => `
+          <div class="list-item">
+            <div>
+              <div style="font-weight:600;">Question ID: ${r.questionId}</div>
+              <div style="font-size:0.82rem;color:var(--text-muted);margin-top:3px;">${r.reason}</div>
+            </div>
+            ${r.status === "Open"
+              ? `<button class="btn btn-sm" onclick="resolveReport('${r.id}')">Resolve</button>`
+              : "<span class='badge badge-success'>Resolved</span>"}
+          </div>`).join("")
+        : "<p style='color:var(--text-muted);font-size:0.88rem;'>No student reports yet.</p>";
+    }
   }
 
   global.Screens = { renderTracks, renderFeedback, renderReport, renderReportAuthRequired, renderAdmin };

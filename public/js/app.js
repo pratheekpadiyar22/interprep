@@ -19,6 +19,40 @@ let toastTimer = null;
 let alleyEnterTimer = null;
 let lockedPromptShown = false;
 let countdownStartedForPrompt = null;
+let isSubmittingAnswer = false;
+let blurGraceTimer = null;
+let enteredFullscreenForInterview = false;
+let questionIntegrity = { pasteAttempts: 0, focusLossCount: 0, fullscreenExited: false };
+
+function enterInterviewFullscreen() {
+  const el = document.documentElement;
+  if (!el || !el.requestFullscreen) return;
+  if (document.fullscreenElement) {
+    enteredFullscreenForInterview = true;
+    try { navigator.keyboard?.lock?.(["Escape"]); } catch (_) {}
+    return;
+  }
+  el.requestFullscreen()
+    .then(() => {
+      enteredFullscreenForInterview = true;
+      // Progressive enhancement in Chrome/Edge: attempts to capture Escape key during fullscreen.
+      try { navigator.keyboard?.lock?.(["Escape"]); } catch (_) {}
+    })
+    .catch(() => { enteredFullscreenForInterview = false; });
+}
+
+function exitInterviewFullscreen() {
+  enteredFullscreenForInterview = false;
+  try { navigator.keyboard?.unlock?.(); } catch (_) {}
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
+function clearSpokenAnswer() {
+  const box = document.getElementById("answer-input");
+  if (box) box.value = "";
+}
 let appConfig = { googleAuthEnabled: false, firestoreEnabled: false, allowDemoSignIn: true, firebase: null };
 let firebaseAuthReady = false;
 let emailAuthMode = "signin";
@@ -176,6 +210,10 @@ function navigateTo(page) {
   if (alleyEnterTimer) {
     clearTimeout(alleyEnterTimer);
     alleyEnterTimer = null;
+  }
+  if (page === "admin" && !state.user?.isAdmin) {
+    showToast("Admin access required.");
+    page = "home";
   }
   state.currentPage = page;
   document.querySelectorAll(".page-view").forEach(el => el.classList.remove("active"));
@@ -355,10 +393,20 @@ function applyAuthenticatedUser(user) {
   document.getElementById("door-status-pill").innerHTML = user
     ? "<span>🔓</span><span>Door Unlocked · Scroll Alley or Enter</span>"
     : "<span>🔒</span><span>Door Locked · Sign In to Unlock</span>";
+  const adminNavBtn = document.getElementById("nav-admin-btn");
+  if (adminNavBtn) {
+    adminNavBtn.style.display = user?.isAdmin ? "" : "none";
+  }
+  if (!user?.isAdmin && state.currentPage === "admin") {
+    navigateTo("home");
+    return;
+  }
+  requestAnimationFrame(updateFocusPointer);
   updateHomeAlleyScroll();
 }
 
 async function signOut() {
+  exitInterviewFullscreen();
   try {
     if (firebaseAuthReady && window.firebase) {
       await window.firebase.auth().signOut();
@@ -405,8 +453,36 @@ function selectSubTrack(name) {
   Screens.renderTracks(state.tracks, state.selectedSubTrack);
 }
 
-async function startInterviewSession(rematchQuestionId = null) {
+let pendingRematchQuestionId = null;
+
+function openInstructionsModal(rematchQuestionId = null) {
+  pendingRematchQuestionId = rematchQuestionId;
+  const roundMode = rematchQuestionId ? "Rematch" : (document.getElementById("round-select")?.value || "Full");
+  const diff = document.getElementById("difficulty-select")?.value || "Standard";
+  const meta = document.getElementById("instructions-meta");
+  if (meta) {
+    meta.textContent = rematchQuestionId
+      ? `Scheduled Rematch · Check your mic before entering fullscreen.`
+      : `${state.selectedSubTrack} · ${roundMode === "Full" ? "Full Session (HR → Technical → Case)" : roundMode + " Round"} · ${diff}`;
+  }
+  document.getElementById("instructions-modal")?.classList.add("open");
+}
+
+function closeInstructionsModal() {
+  pendingRematchQuestionId = null;
+  document.getElementById("instructions-modal")?.classList.remove("open");
+}
+
+function startInterviewSession(rematchQuestionId = null) {
   SpeechEngine.unlock();
+  openInstructionsModal(rematchQuestionId);
+}
+
+async function confirmStartInterview() {
+  const rematchQuestionId = pendingRematchQuestionId;
+  closeInstructionsModal();
+  SpeechEngine.unlock();
+  enterInterviewFullscreen();
   try {
     const data = await API.createSession({
       subTrack: state.selectedSubTrack,
@@ -419,6 +495,7 @@ async function startInterviewSession(rematchQuestionId = null) {
     navigateTo("boardroom");
     loadCurrentBoss();
   } catch (err) {
+    exitInterviewFullscreen();
     showToast(err.message);
   }
 }
@@ -434,6 +511,9 @@ function stripPromptNoise(text) {
 
 function startQuestionCountdown(allowedSeconds, label) {
   if (timerInterval) clearInterval(timerInterval);
+  if (state.session?.id) {
+    API.startTimer(state.session.id).catch(() => {});
+  }
   const endsAt = Date.now() + allowedSeconds * 1000;
 
   const renderTick = () => {
@@ -442,6 +522,11 @@ function startQuestionCountdown(allowedSeconds, label) {
       BoardroomUI.updateTimerWidget({ remainingSec: 0, allowedSec: allowedSeconds, label, mode: "expired" });
       clearInterval(timerInterval);
       timerInterval = null;
+      // Stage 4: automatically submit whatever is typed when countdown reaches zero.
+      if (state.interviewActive && state.session) {
+        showToast("Time's up — submitting your answer.");
+        submitBattleAnswer(true);
+      }
       return;
     }
     const mode = remainingSec <= 15 ? "warning" : "running";
@@ -487,6 +572,8 @@ function loadCurrentBoss() {
 
   // Ask ONLY the clean question aloud immediately, then start the countdown after it finishes.
   countdownStartedForPrompt = null;
+  questionIntegrity = { pasteAttempts: 0, focusLossCount: 0, fullscreenExited: false };
+  if (blurGraceTimer) { clearTimeout(blurGraceTimer); blurGraceTimer = null; }
   SpeechEngine.speak(cleanPrompt, q.persona, state.isMuted, () => {
     if (!state.interviewActive || !state.session || stripPromptNoise(state.session.activePromptText) !== cleanPrompt) return;
     if (countdownStartedForPrompt === cleanPrompt) return;
@@ -498,17 +585,33 @@ function loadCurrentBoss() {
 async function exitInterviewToTracks() {
   SpeechEngine.stop();
   clearInterval(timerInterval);
+  exitInterviewFullscreen();
   if (state.session && state.session.id) API.deleteSession(state.session.id).catch(() => {});
   state.interviewActive = false;
   state.session = null;
   navigateTo("tracks");
 }
 
-async function submitBattleAnswer() {
+async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, endEntireInterview = false) {
+  if (isSubmittingAnswer) return;
   SpeechEngine.unlock();
-  const text = document.getElementById("answer-input").value.trim();
+  const input = document.getElementById("answer-input");
+  const rawText = input.value.trim();
+  const text = rawText || (
+    endEntireInterview
+      ? "[Interview ended — candidate exited fullscreen before answering.]"
+      : isTabSwitch
+        ? "[No answer provided before switching tabs.]"
+        : isAutoTimeout
+          ? "[No answer provided before time expired.]"
+          : ""
+  );
   if (!text || !state.session) {
     showToast("Please type or speak an answer before submitting.");
+    return;
+  }
+  if (text.length > 3000) {
+    showToast("Answer exceeds the 3,000 character limit. Please shorten it.");
     return;
   }
   const btn = document.getElementById("btn-submit-answer");
@@ -518,12 +621,18 @@ async function submitBattleAnswer() {
     timerInterval = null;
   }
   SpeechEngine.stop();
+  isSubmittingAnswer = true;
   btn.disabled = true;
-  status.textContent = "The panel is deliberating...";
+  btn.textContent = "Submit to Panel";
+  status.textContent = endEntireInterview
+    ? "Fullscreen exited — auto-submitting entire interview..."
+    : isTabSwitch
+      ? "Tab switch detected — auto-submitting..."
+      : "The panel is deliberating...";
 
   try {
     const [data] = await Promise.all([
-      API.submitAnswer(state.session.id, text),
+      API.submitAnswer(state.session.id, text, isAutoTimeout, isTabSwitch, { ...questionIntegrity }, endEntireInterview),
       new Promise(r => setTimeout(r, Boardroom3D.prefersReducedMotion() ? 250 : 700))
     ]);
     state.session = data.session;
@@ -535,31 +644,51 @@ async function submitBattleAnswer() {
 
     const reactionPause = Boardroom3D.prefersReducedMotion() ? 250 : 1100;
     setTimeout(() => {
+      isSubmittingAnswer = false;
       btn.disabled = false;
+      btn.textContent = "Submit to Panel";
       status.textContent = "";
-      if (data.outcome === "followup") {
-        showToast(`Score ${data.lastScore}/100 (< 70). Follow-up incoming.`);
+      if (data.outcome === "followup" && !endEntireInterview) {
+        showToast(
+          isTabSwitch
+            ? `Tab switch auto-submitted (${data.lastScore}/100). Follow-up incoming.`
+            : `Score ${data.lastScore}/100 (< 70). Follow-up incoming.`
+        );
         loadCurrentBoss();
       } else {
         clearInterval(timerInterval);
         SpeechEngine.stop();
+        exitInterviewFullscreen();
         state.interviewActive = false;
-        if (data.saved === false) {
+        const sessionForFeedback = (endEntireInterview || data.interviewEndedEarly) ? null : state.session;
+        if (data.interviewEndedEarly || endEntireInterview) {
+          showToast("Fullscreen exited — entire interview auto-submitted and ended.");
+        } else if (data.saved === false) {
           showToast("Sign in with Google to save this attempt to your private report.");
+        } else if (isTabSwitch) {
+          showToast("Tab switch detected — your answer was auto-submitted.");
         }
-        Screens.renderFeedback(data.feedback, state.session);
+        Screens.renderFeedback(data.feedback, sessionForFeedback);
         navigateTo("feedback");
       }
     }, reactionPause);
   } catch (err) {
+    isSubmittingAnswer = false;
     btn.disabled = false;
     status.textContent = "";
-    showToast(err.message);
+    // Stage 3: if Gemini fails, KEEP the student's answer and clearly offer Retry.
+    if (err.status === 503 || /retry/i.test(err.message)) {
+      btn.textContent = "Retry Submit";
+      showToast(err.message);
+    } else {
+      showToast(err.message);
+    }
   }
 }
 
 async function advanceToNextBoss() {
   SpeechEngine.unlock();
+  enterInterviewFullscreen();
   if (!state.session) return;
   try {
     const data = await API.nextBoss(state.session.id);
@@ -649,16 +778,16 @@ async function reportCurrentQuestion() {
 }
 
 async function loadAdminScreen() {
-  const pkgEl = document.getElementById("admin-packages-list");
+  const qEl = document.getElementById("admin-questions-list");
   const repEl = document.getElementById("admin-reports-list");
   try {
     Screens.renderAdmin(await API.getAdminOverview());
   } catch (err) {
     if (err.status === 401 || err.status === 403) {
       const msg = err.status === 401
-        ? "<p style='color:var(--text-muted);font-size:0.88rem;'>Sign in with an admin account to review packages and reports.</p>"
+        ? "<p style='color:var(--text-muted);font-size:0.88rem;'>Sign in with an admin account to manage questions and reports.</p>"
         : `<p style='color:var(--danger);font-size:0.88rem;'>${err.message}</p>`;
-      if (pkgEl) pkgEl.innerHTML = msg;
+      if (qEl) qEl.innerHTML = msg;
       if (repEl) repEl.innerHTML = msg;
       return;
     }
@@ -666,10 +795,23 @@ async function loadAdminScreen() {
   }
 }
 
-async function updatePackageStatus(id, status) {
-  await API.updatePackage(id, status);
-  loadAdminScreen();
-  showToast(`Package ${status.toLowerCase()}.`);
+function toggleAdminEdit(id) {
+  const panel = document.getElementById(`admin-edit-${id}`);
+  if (!panel) return;
+  panel.style.display = panel.style.display === "none" ? "flex" : "none";
+}
+
+async function saveAdminQuestion(id) {
+  const question = document.getElementById(`ae-q-${id}`)?.value.trim();
+  const difficulty = document.getElementById(`ae-diff-${id}`)?.value;
+  const modelAnswer = document.getElementById(`ae-ma-${id}`)?.value.trim();
+  try {
+    await API.updateQuestion(id, { question, difficulty, modelAnswer });
+    showToast(`Saved ${id} to Firestore.`);
+    loadAdminScreen();
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 async function resolveReport(id) {
@@ -690,6 +832,94 @@ window.addEventListener("mousemove", e => {
 }, { passive: true });
 window.addEventListener("scroll", updateHomeAlleyScroll, { passive: true });
 window.addEventListener("resize", () => { Boardroom3D.handleResize(); updateFocusPointer(); updateHomeAlleyScroll(); });
+/* ================= ANTI-CHEAT: FULLSCREEN LOCK, TAB-SWITCH, FOCUS-LOSS, VOICE-ONLY & NON-COPYABLE QUESTIONS ================= */
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && enteredFullscreenForInterview) {
+    enteredFullscreenForInterview = false;
+    try { navigator.keyboard?.unlock?.(); } catch (_) {}
+    if (state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer) {
+      questionIntegrity.fullscreenExited = true;
+      questionIntegrity.focusLossCount += 1;
+      showToast("Fullscreen exited — auto-submitting the entire interview.");
+      submitBattleAnswer(false, true, true);
+    }
+  }
+});
+
+// Enforce Voice-Only mode: block direct typing/editing inside the answer textarea.
+document.addEventListener("beforeinput", e => {
+  if (state.currentPage === "boardroom" && state.interviewActive && e.target.closest?.("#answer-input")) {
+    e.preventDefault();
+    showToast("Voice-Only Mode — tap 🎤 Speak to answer.");
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (blurGraceTimer) { clearTimeout(blurGraceTimer); blurGraceTimer = null; }
+  if (document.hidden && state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer) {
+    questionIntegrity.focusLossCount += 1;
+    showToast("Tab switch detected — auto-submitting your answer.");
+    submitBattleAnswer(false, true);
+  }
+});
+
+// Detect side-by-side window / second-app focus loss (e.g. clicking into a desktop AI app).
+// Uses a 2s grace timer so brief browser prompts (like mic permission Allow) don't false-trigger.
+window.addEventListener("blur", () => {
+  if (!(state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer)) return;
+  if (blurGraceTimer) clearTimeout(blurGraceTimer);
+  blurGraceTimer = setTimeout(() => {
+    blurGraceTimer = null;
+    if (!document.hasFocus() && state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer) {
+      questionIntegrity.focusLossCount += 1;
+      showToast("Window lost focus — auto-submitting your answer.");
+      submitBattleAnswer(false, true);
+    }
+  }, 2000);
+});
+
+window.addEventListener("focus", () => {
+  if (blurGraceTimer) { clearTimeout(blurGraceTimer); blurGraceTimer = null; }
+});
+
+// Block pasting / drag-dropping external text (e.g. AI answers) into the answer box during an interview.
+["paste", "drop"].forEach(evt => {
+  document.addEventListener(evt, e => {
+    if (!(state.currentPage === "boardroom" && state.interviewActive)) return;
+    if (e.target.closest?.("#answer-input")) {
+      e.preventDefault();
+      questionIntegrity.pasteAttempts += 1;
+      showToast("Pasting is disabled during the interview — type or speak your own answer.");
+    }
+  });
+});
+
+// Block copying, cutting, right-click, dragging, and selecting question text.
+["copy", "cut", "contextmenu", "dragstart", "selectstart"].forEach(evt => {
+  document.addEventListener(evt, e => {
+    const insideQuestion = e.target.closest?.("#question-cloud, .question-cloud-card, #active-question-text");
+    if (insideQuestion) {
+      e.preventDefault();
+    }
+  });
+});
+
+// Block copy/select-all outside answer input + print/source/devtools shortcuts during an active interview.
+document.addEventListener("keydown", e => {
+  if (!(state.currentPage === "boardroom" && state.interviewActive)) return;
+  const key = String(e.key || "").toLowerCase();
+  const ctrlOrMeta = e.ctrlKey || e.metaKey;
+  if (key === "f12" || (ctrlOrMeta && key === "p") || (ctrlOrMeta && key === "u") || (ctrlOrMeta && e.shiftKey && ["i", "j", "c"].includes(key))) {
+    e.preventDefault();
+    return;
+  }
+  const tag = (e.target?.tagName || "").toLowerCase();
+  if (tag === "textarea" || tag === "input") return;
+  if (ctrlOrMeta && ["c", "x", "a"].includes(key)) {
+    e.preventDefault();
+  }
+});
+
 window.addEventListener("DOMContentLoaded", async () => {
   Boardroom3D.init(toggle2DMode);
   updateFocusPointer();

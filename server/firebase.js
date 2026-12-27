@@ -30,19 +30,92 @@ function getPublicFirebaseConfig() {
   };
 }
 
-function loadServiceAccount() {
-  const rawJson = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
-  if (rawJson) {
-    return JSON.parse(rawJson);
+function parseServiceAccountJson(raw, sourceName) {
+  let text = String(raw || "").trim();
+  if (!text) return null;
+
+  // Some hosting dashboards wrap pasted JSON values in outer quotes.
+  const tryParse = str => {
+    try {
+      return { ok: true, value: JSON.parse(str) };
+    } catch {
+      return { ok: false, value: null };
+    }
+  };
+
+  let parsed = tryParse(text);
+  if (!parsed.ok && ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith('"') && text.endsWith('"')))) {
+    const unwrapped = text.slice(1, -1).trim();
+    parsed = tryParse(unwrapped);
+    if (parsed.ok) text = unwrapped;
   }
 
-  const keyPath = (process.env.FIREBASE_SERVICE_ACCOUNT_PATH || "").trim();
-  if (keyPath) {
-    const resolved = path.isAbsolute(keyPath) ? keyPath : path.resolve(process.cwd(), keyPath);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`FIREBASE_SERVICE_ACCOUNT_PATH not found: ${resolved}`);
+  // Handle hosting panels that expand "\n" inside private_key into literal newlines.
+  if (!parsed.ok) {
+    const repaired = text.replace(
+      /("private_key"\s*:\s*")([\s\S]*?)(")/,
+      (_match, prefix, keyBody, suffix) => `${prefix}${keyBody.replace(/\r\n/g, "\\n").replace(/\r/g, "\\n").replace(/\n/g, "\\n")}${suffix}`
+    );
+    parsed = tryParse(repaired);
+  }
+
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
+    // Never log raw JSON or secret contents.
+    throw new Error(`${sourceName} is not valid JSON.`);
+  }
+
+  const acct = parsed.value;
+  if (typeof acct.private_key === "string") {
+    // Normalize double-escaped (\\n) or CRLF line breaks into real PEM newlines.
+    acct.private_key = acct.private_key
+      .replace(/\\r\\n/g, "\n")
+      .replace(/\\n/g, "\n")
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n");
+  }
+
+  if (!acct.client_email || !acct.private_key) {
+    throw new Error(`${sourceName} JSON is missing required fields (client_email / private_key).`);
+  }
+
+  return acct;
+}
+
+function loadServiceAccount() {
+  // 1. Primary (for deployed hosts): full JSON in FIREBASE_SERVICE_ACCOUNT env var.
+  const rawEnv = (process.env.FIREBASE_SERVICE_ACCOUNT || "").trim();
+  if (rawEnv) {
+    return parseServiceAccountJson(rawEnv, "FIREBASE_SERVICE_ACCOUNT");
+  }
+
+  // 2. Legacy env var alias (kept for backwards compatibility).
+  const legacyJson = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
+  if (legacyJson) {
+    return parseServiceAccountJson(legacyJson, "FIREBASE_SERVICE_ACCOUNT_JSON");
+  }
+
+  // 3. Local development fallback ONLY (never load key files in production).
+  if (process.env.NODE_ENV === "production") {
+    return null;
+  }
+
+  const explicitPath = (process.env.FIREBASE_SERVICE_ACCOUNT_PATH || "").trim();
+  if (explicitPath) {
+    const resolved = path.isAbsolute(explicitPath) ? explicitPath : path.resolve(process.cwd(), explicitPath);
+    if (fs.existsSync(resolved)) {
+      return parseServiceAccountJson(fs.readFileSync(resolved, "utf8"), "serviceAccountKey.json");
     }
-    return JSON.parse(fs.readFileSync(resolved, "utf8"));
+    throw new Error(`Local Firebase key file not found at FIREBASE_SERVICE_ACCOUNT_PATH.`);
+  }
+
+  const localCandidates = [
+    path.resolve(process.cwd(), "serviceAccountKey.json"),
+    path.resolve(__dirname, "..", "serviceAccountKey.json")
+  ];
+  for (const candidate of localCandidates) {
+    if (fs.existsSync(candidate)) {
+      return parseServiceAccountJson(fs.readFileSync(candidate, "utf8"), "serviceAccountKey.json");
+    }
   }
 
   return null;
@@ -68,7 +141,7 @@ function initFirebaseAdmin() {
   // Don't fail startup when Firebase credentials aren't configured yet.
   if (serviceAccount === undefined) return false;
   if (!serviceAccount && !hasAdc) {
-    initError = "No Firebase Admin credentials configured (set FIREBASE_SERVICE_ACCOUNT_PATH, FIREBASE_SERVICE_ACCOUNT_JSON, or GOOGLE_APPLICATION_CREDENTIALS).";
+    initError = "No Firebase Admin credentials configured (set FIREBASE_SERVICE_ACCOUNT env var with the full JSON, or use serviceAccountKey.json locally).";
     return false;
   }
 

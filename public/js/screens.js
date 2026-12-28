@@ -65,28 +65,33 @@
       const mapItem = game ? game.computeBossMap(tracks, attempts).find(x => x.name === s.name) : null;
       const beatenCount = mapItem ? mapItem.rounds.filter(r => r.beaten).length : 0;
 
+      const isAmber = persona.key === "audit";
+      const stripTextColor = isAmber ? "#172033" : "#FFFFFF";
+      const stripBg = isAmber ? "#F59E0B" : persona.accent;
+      const shownDiff = diffLabel === "Standard" ? persona.difficulty : diffLabel;
+
       return `
         <button type="button"
           class="opponent-card ${sel ? "selected" : ""}"
-          style="--card-accent:${esc(persona.accent)};--card-accent-soft:${esc(persona.accentSoft)};"
+          style="--strip-bg:${esc(stripBg)};--strip-fg:${esc(stripTextColor)};"
           aria-pressed="${sel ? "true" : "false"}"
           onclick="selectSubTrack('${escJsArg(s.name)}')">
+          ${sel ? `<span class="challenger-stamp" aria-hidden="true">CHALLENGER READY</span>` : ""}
           <div class="opponent-top">
-            <img class="opponent-portrait" src="${esc(persona.portrait)}" alt="${esc(persona.name)}" />
+            <div class="opponent-portrait-frame">
+              <img class="opponent-portrait" src="${esc(persona.portrait)}" alt="${esc(persona.name)}" />
+            </div>
             <div class="opponent-id">
               <div class="opponent-track">${esc(s.name)}</div>
-              <div class="opponent-name">${esc(persona.name)}</div>
               <div class="opponent-role">${esc(persona.role)}</div>
+              <div class="opponent-meta-row">
+                <span class="opponent-diff-pill">${esc(shownDiff)}</span>
+                <span class="opponent-beaten-pill">${beatenCount}/3 BEATEN</span>
+              </div>
             </div>
-            ${sel ? `<span class="badge badge-gold">Selected</span>` : `<span class="badge">${beatenCount}/3 Beaten</span>`}
           </div>
+          <div class="opponent-name-strip">${esc(persona.name)}</div>
           <p class="opponent-personality">${esc(persona.personality)}</p>
-          <div class="opponent-footer">
-            <span class="badge" style="border-color:${esc(persona.accent)};color:${esc(persona.accent)};background:${esc(persona.accentSoft)};">
-              ${esc(diffLabel === "Standard" ? persona.difficulty : diffLabel)}
-            </span>
-            <span class="opponent-group">${esc(s.group)}</span>
-          </div>
           ${mapItem ? `
             <div class="opponent-mini-map">
               ${mapItem.rounds.map((r, i) => `
@@ -105,7 +110,9 @@
         </div>`
       : "";
 
-    document.getElementById("tracks-grid").innerHTML = cardsHtml + soonHtml;
+    const gridEl = document.getElementById("tracks-grid");
+    gridEl.classList.toggle("has-selection", openSubs.some(s => s.name === selectedSubTrack));
+    gridEl.innerHTML = cardsHtml + soonHtml;
 
     const bossMapContainer = document.getElementById("tracks-boss-map");
     if (bossMapContainer) {

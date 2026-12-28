@@ -1,13 +1,15 @@
 (function (global) {
   const PERSONAS = {
-    hr: { id: "hr", name: "Rohan Kulkarni", role: "HR", tone: "Soothing", rate: 0.82, pitch: 0.94, volume: 0.88, voicePref: ["daniel", "rishi", "samantha", "karen", "natural"] },
-    banker: { id: "banker", name: "Daniel Mercer", role: "Banker", tone: "In a Hurry", rate: 1.48, pitch: 1.06, volume: 0.95, voicePref: ["david", "fred", "aaron", "google us"] },
-    audit: { id: "audit", name: "Vikram Deshmukh", role: "Audit Expert", tone: "Deep", rate: 0.88, pitch: 0.55, volume: 1.0, voicePref: ["george", "mark", "alex", "ravi", "male"] }
+    hr: { id: "hr", name: "Rohan Kulkarni", role: "HR", tone: "Warm & Natural", rate: 1.04, pitch: 0.96, volume: 0.94, voicePref: ["natural", "online", "rishi", "daniel", "samantha", "karen"] },
+    banker: { id: "banker", name: "Daniel Mercer", role: "Banker", tone: "Brisk & Sharp", rate: 1.16, pitch: 1.0, volume: 0.98, voicePref: ["natural", "online", "david", "aaron", "google us", "fred"] },
+    audit: { id: "audit", name: "Vikram Deshmukh", role: "Audit Expert", tone: "Assured & Measured", rate: 1.02, pitch: 0.84, volume: 1.0, voicePref: ["natural", "online", "george", "ravi", "mark", "alex", "male"] }
   };
 
   let speechUnlocked = false, cachedVoices = [], recognition = null, isRecording = false, doneTimer = null, speakSeq = 0;
   let mediaRecorder = null, mediaStream = null, mediaChunks = [], isMediaRecording = false, abortMediaUpload = false;
   let currentAudio = null, currentAudioUrl = null, sharedAudio = null, audioUnlocked = false;
+  const ttsBlobCache = new Map();
+  const MAX_TTS_BLOB_CACHE = 24;
   let micPermissionPending = false, micPermissionTimer = null;
   let waveCtx = null, waveAnalyser = null, waveRaf = null, waveStream = null;
   const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -281,6 +283,62 @@
 
     // Use ElevenLabs TTS when configured on the server; fall back cleanly to browser speech.
     if (global.AppConfig?.ttsProvider === "elevenlabs") {
+      const clientKey = `${personaKey}|${spoken}`;
+      const playBlob = blob => {
+        if (mySeq !== speakSeq || finished) return;
+        const url = URL.createObjectURL(blob);
+        const audio = getSharedAudio();
+        audio.onended = null;
+        audio.onerror = null;
+        audio.src = url;
+        audio.volume = 1;
+        currentAudio = audio;
+        currentAudioUrl = url;
+
+        const wordCount = spoken.split(/\s+/).filter(Boolean).length;
+        const maxWaitMs = Math.max(8000, Math.min(45000, wordCount * 620 + 4500));
+        doneTimer = setTimeout(() => {
+          if (mySeq === speakSeq && !finished) safeFinish();
+        }, maxWaitMs);
+
+        const cleanupUrl = () => {
+          if (currentAudioUrl === url) {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+            currentAudioUrl = null;
+            currentAudio = null;
+          }
+        };
+
+        audio.onended = () => {
+          audio.onended = null;
+          audio.onerror = null;
+          cleanupUrl();
+          safeFinish();
+        };
+        audio.onerror = () => {
+          audio.onended = null;
+          audio.onerror = null;
+          cleanupUrl();
+          if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
+          speakWithBrowser(spoken, persona, mySeq, safeFinish);
+        };
+        const p = audio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            audio.onended = null;
+            audio.onerror = null;
+            cleanupUrl();
+            if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
+            speakWithBrowser(spoken, persona, mySeq, safeFinish);
+          });
+        }
+      };
+
+      if (ttsBlobCache.has(clientKey)) {
+        playBlob(ttsBlobCache.get(clientKey));
+        return;
+      }
+
       fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -292,53 +350,11 @@
           return res.blob();
         })
         .then(blob => {
-          if (mySeq !== speakSeq || finished) return;
-          const url = URL.createObjectURL(blob);
-          const audio = getSharedAudio();
-          audio.onended = null;
-          audio.onerror = null;
-          audio.src = url;
-          audio.volume = 1;
-          currentAudio = audio;
-          currentAudioUrl = url;
-
-          const wordCount = spoken.split(/\s+/).filter(Boolean).length;
-          const maxWaitMs = Math.max(8000, Math.min(45000, wordCount * 700 + 5000));
-          doneTimer = setTimeout(() => {
-            if (mySeq === speakSeq && !finished) safeFinish();
-          }, maxWaitMs);
-
-          const cleanupUrl = () => {
-            if (currentAudioUrl === url) {
-              try { URL.revokeObjectURL(url); } catch (_) {}
-              currentAudioUrl = null;
-              currentAudio = null;
-            }
-          };
-
-          audio.onended = () => {
-            audio.onended = null;
-            audio.onerror = null;
-            cleanupUrl();
-            safeFinish();
-          };
-          audio.onerror = () => {
-            audio.onended = null;
-            audio.onerror = null;
-            cleanupUrl();
-            if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
-            speakWithBrowser(spoken, persona, mySeq, safeFinish);
-          };
-          const p = audio.play();
-          if (p && typeof p.catch === "function") {
-            p.catch(() => {
-              audio.onended = null;
-              audio.onerror = null;
-              cleanupUrl();
-              if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
-              speakWithBrowser(spoken, persona, mySeq, safeFinish);
-            });
+          if (ttsBlobCache.size >= MAX_TTS_BLOB_CACHE) {
+            ttsBlobCache.delete(ttsBlobCache.keys().next().value);
           }
+          ttsBlobCache.set(clientKey, blob);
+          playBlob(blob);
         })
         .catch(() => {
           if (mySeq !== speakSeq || finished) return;

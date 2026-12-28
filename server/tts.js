@@ -28,24 +28,30 @@ function getVoiceIdForPersona(personaKey) {
 }
 
 function getVoiceSettings(personaKey) {
+  // Lower stability + higher style unlocks natural human pitch variation & cadence (avoids flat AI tone).
+  // Speed stays within ElevenLabs' supported range (0.7–1.2) for crisp, conversational pacing.
   if (personaKey === "hr") {
-    return { stability: 0.68, similarity_boost: 0.80, style: 0.16, speed: 0.90, use_speaker_boost: true };
+    // Rohan Kulkarni — warm, friendly, natural conversational pace
+    return { stability: 0.42, similarity_boost: 0.75, style: 0.28, speed: 1.08, use_speaker_boost: true };
   }
   if (personaKey === "banker") {
-    return { stability: 0.48, similarity_boost: 0.78, style: 0.30, speed: 1.15, use_speaker_boost: true };
+    // Daniel Mercer — brisk, confident, sharp executive pace
+    return { stability: 0.36, similarity_boost: 0.76, style: 0.34, speed: 1.18, use_speaker_boost: true };
   }
-  // audit
-  return { stability: 0.74, similarity_boost: 0.82, style: 0.12, speed: 0.88, use_speaker_boost: true };
+  // Vikram Deshmukh — assured, sceptical, smoothly paced (no longer slow/robotic)
+  return { stability: 0.45, similarity_boost: 0.76, style: 0.22, speed: 1.06, use_speaker_boost: true };
 }
 
 function isElevenLabsEnabled() {
   return Boolean((process.env.ELEVENLABS_API_KEY || "").trim());
 }
 
-function cacheKey(voiceId, modelId, text) {
+function cacheKey(voiceId, modelId, settings, text) {
+  // Include voice_settings in key so updated speed/naturalness immediately refreshes old cached MP3s.
+  const cfg = `${settings.stability}|${settings.similarity_boost}|${settings.style}|${settings.speed}`;
   return crypto
     .createHash("sha256")
-    .update(`${voiceId}|${modelId}|${text}`)
+    .update(`v2|${voiceId}|${modelId}|${cfg}|${text}`)
     .digest("hex");
 }
 
@@ -72,7 +78,8 @@ async function synthesizeWithElevenLabs(text, personaKey = "banker") {
 
   const voiceId = getVoiceIdForPersona(personaKey);
   const modelId = (process.env.ELEVENLABS_MODEL || "eleven_flash_v2_5").trim();
-  const key = cacheKey(voiceId, modelId, cleanText);
+  const voiceSettings = getVoiceSettings(personaKey);
+  const key = cacheKey(voiceId, modelId, voiceSettings, cleanText);
 
   // 1. Check in-memory cache
   if (memCache.has(key)) {
@@ -88,8 +95,8 @@ async function synthesizeWithElevenLabs(text, personaKey = "banker") {
     return { audio: buf, cached: true, voiceId, modelId };
   }
 
-  // 3. Call ElevenLabs Text-to-Speech REST API
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`;
+  // 3. Call ElevenLabs Text-to-Speech REST API (fast start + crisp smaller MP3 for mobile)
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_96&optimize_streaming_latency=2`;
   const response = await fetch(url, {
     method: "POST",
     headers: {
@@ -100,7 +107,7 @@ async function synthesizeWithElevenLabs(text, personaKey = "banker") {
     body: JSON.stringify({
       text: cleanText,
       model_id: modelId,
-      voice_settings: getVoiceSettings(personaKey)
+      voice_settings: voiceSettings
     }),
     signal: AbortSignal.timeout(15000)
   });

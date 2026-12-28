@@ -36,7 +36,7 @@
       <div class="callout-line-1" id="callout-line-1">Entering Interview Shortly</div>
       <div class="callout-line-2" id="callout-line-2">Boardroom Doors Opening</div>
     </div>
-    <button class="btn btn-skip-entrance" id="btn-skip-entrance" type="button">Skip →</button>
+    <button class="btn btn-skip-entrance" id="btn-skip-entrance" type="button" onclick="skipEntranceTransition()">Skip →</button>
   </div>
 
 
@@ -226,29 +226,42 @@
   </div>
 
   <main>
-    <!-- 1. HOME (Minimal Scrollable Corporate Alley) -->
+    <!-- 1. HOME (Light Theme, Over Live 3D Scene, Pixel Headline, Fire START Button, Frosted Stats Widget) -->
     <section class="page-view active" id="view-home">
-      <div class="alley-scroll-track" id="alley-scroll-track">
-        <div class="home-sticky-stage" id="home-sticky-stage">
-          <div class="hero-left-block" id="hero-left-block">
-            <h1 class="hero-title">Face the Panel. <span>Defeat</span> the Question.</h1>
-            <p class="hero-subtitle">
-              Scroll slowly through the corporate alley to enter the boardroom.
-            </p>
-            <div class="hero-cta-row">
-              <button class="btn btn-gold" id="hero-start-btn" onclick="handleStartButton()">Start →</button>
-              <button class="btn btn-warm" id="hero-signin-btn" onclick="openSignInModal()">Sign In</button>
-              <button class="btn" onclick="toggle2DMode()">2D / 3D</button>
+      <div class="home-stage">
+        <div class="home-hero-bare">
+          <h1 class="home-glow-title">Face the Panel.<br/>Defeat the Question.</h1>
+          <button type="button" class="start-fire-btn" id="hero-start-btn" onclick="handleStartButton()">
+            <span class="start-fire-layer" aria-hidden="true">
+              <span class="sf-col c1"></span>
+              <span class="sf-col c2"></span>
+              <span class="sf-col c3"></span>
+              <span class="sf-col c4"></span>
+              <span class="sf-col c5"></span>
+              <span class="sf-col c6"></span>
+              <span class="sf-col c7"></span>
+            </span>
+            <span class="start-btn-label" id="hero-start-label">START</span>
+          </button>
+        </div>
+
+        <aside class="home-stats-glass" id="home-stats-widget" aria-label="Your interview stats">
+          <div class="hsg-grid" id="hsg-grid" style="display:none;">
+            <div class="hsg-item">
+              <span class="hsg-val" id="hsg-beaten">0</span>
+              <span class="hsg-lbl">Bosses Beaten</span>
             </div>
-            <div class="hero-status-row">
-              <div class="door-status-pill" id="door-status-pill">
-                <span>🔒</span>
-                <span>Door Locked · Sign In to Unlock</span>
-              </div>
-              <span class="scroll-hint" aria-hidden="true">Scroll ↓</span>
+            <div class="hsg-item">
+              <span class="hsg-val" id="hsg-best">—</span>
+              <span class="hsg-lbl">Best Score</span>
+            </div>
+            <div class="hsg-item">
+              <span class="hsg-val" id="hsg-rematch">None</span>
+              <span class="hsg-lbl">Next Rematch</span>
             </div>
           </div>
-        </div>
+          <p class="hsg-empty" id="hsg-empty">Sign in to track your bosses beaten, best score, and next rematch.</p>
+        </aside>
       </div>
     </section>
 

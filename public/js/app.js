@@ -166,10 +166,18 @@ async function exchangeFirebaseIdToken(idToken) {
   const data = await API.googleSignIn(idToken);
   state.token = data.token;
   localStorage.setItem("ib_token", data.token);
+  const rep = await API.getReport().catch(() => null);
+  if (rep?.attempts) state.attempts = rep.attempts;
+  if (rep?.rematches) state.rematches = rep.rematches;
   applyAuthenticatedUser(data.user);
+  Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
   closeSignInModal();
   const label = data.storage === "firestore" ? "Firestore" : "your private session";
   showToast(`Signed in as ${data.user.name}. Progress saved to ${label}.`);
+  if (sessionStorage.getItem("ib_after_login") === "tracks") {
+    sessionStorage.removeItem("ib_after_login");
+    navigateTo("tracks");
+  }
 }
 
 async function handleGoogleSignIn() {
@@ -222,45 +230,43 @@ function updateFocusPointer() {
   ptr.style.transform = `translateX(${btn.offsetLeft - 3}px)`;
 }
 
+let authLoaded = false;
+let resolveAuthReady = null;
+const authReadyPromise = new Promise(resolve => { resolveAuthReady = resolve; });
+
+function renderHomeStatsWidget() {
+  const grid = document.getElementById("hsg-grid");
+  const empty = document.getElementById("hsg-empty");
+  if (!grid || !empty) return;
+  if (!state.user) {
+    grid.style.display = "none";
+    empty.style.display = "block";
+    empty.textContent = "Sign in to track your bosses beaten, best score, and next rematch.";
+    return;
+  }
+  const attempts = state.attempts || [];
+  if (!attempts.length) {
+    grid.style.display = "none";
+    empty.style.display = "block";
+    empty.textContent = "No battles yet — hit START to face your first boss!";
+    return;
+  }
+  const beaten = attempts.filter(a => a.defeated || Number(a.bestScore) >= 70).length;
+  const best = Math.max(...attempts.map(a => Number(a.bestScore ?? a.total ?? 0)));
+  const nextRematch = (state.rematches || [])[0]?.dueIn || "None";
+
+  const beatenEl = document.getElementById("hsg-beaten");
+  const bestEl = document.getElementById("hsg-best");
+  const rematchEl = document.getElementById("hsg-rematch");
+  if (beatenEl) beatenEl.textContent = String(beaten);
+  if (bestEl) bestEl.textContent = `${Math.round(best)}`;
+  if (rematchEl) rematchEl.textContent = nextRematch;
+  empty.style.display = "none";
+  grid.style.display = "grid";
+}
+
 function updateHomeAlleyScroll() {
-  if (state.currentPage !== "home" || state.entrancePlaying) return;
-  const track = document.getElementById("alley-scroll-track");
-  if (!track) return;
-  const maxScroll = Math.max(1, track.offsetHeight - window.innerHeight);
-  const p = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-
-  Boardroom3D.setScrollProgress(p);
-
-  const hero = document.getElementById("hero-left-block");
-  const fadeOut = Math.max(0, Math.min(1, 1 - p / 0.18));
-  if (hero) {
-    hero.style.opacity = String(fadeOut);
-    hero.style.transform = `translateY(${-p * 110}px)`;
-    hero.style.pointerEvents = fadeOut > 0.15 ? "auto" : "none";
-  }
-
-  // Once the user glides through the open doors into the meeting room, shift to Tracks
-  if (state.user) {
-    lockedPromptShown = false;
-    if (p >= 0.94) {
-      if (!alleyEnterTimer) {
-        alleyEnterTimer = setTimeout(() => {
-          alleyEnterTimer = null;
-          if (state.currentPage === "home" && !state.entrancePlaying && state.user) {
-            navigateTo("tracks");
-          }
-        }, 280);
-      }
-    } else if (alleyEnterTimer && p < 0.90) {
-      clearTimeout(alleyEnterTimer);
-      alleyEnterTimer = null;
-    }
-  } else if (p >= 0.95 && !lockedPromptShown) {
-    lockedPromptShown = true;
-    showToast("Executive door is locked. Sign in to enter.");
-  } else if (p < 0.72) {
-    lockedPromptShown = false;
-  }
+  // Home scroll-to-enter disabled; Home sits directly over the live 3D boardroom.
 }
 
 function navigateTo(page) {
@@ -279,11 +285,13 @@ function navigateTo(page) {
 
   const scrim = document.getElementById("scene-scrim");
   const navWrap = document.getElementById("navbar-wrap");
+  document.body.classList.toggle("home-mode", page === "home");
   if (page === "home") {
     scrim.classList.remove("clear");
     window.scrollTo({ top: 0, behavior: "auto" });
-    Boardroom3D.resetToOutsideDoor();
-    updateHomeAlleyScroll();
+    Boardroom3D.setDoorUnlocked(true);
+    Boardroom3D.focusBoardroom(null);
+    renderHomeStatsWidget();
   } else {
     scrim.classList.add("clear");
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -309,39 +317,20 @@ function navigateTo(page) {
   requestAnimationFrame(updateFocusPointer);
 }
 
-function handleStartButton() {
+async function handleStartButton() {
   SpeechEngine.unlock();
+  const label = document.getElementById("hero-start-label");
+  if (!authLoaded) {
+    if (label) label.textContent = "...";
+    await authReadyPromise;
+    if (label) label.textContent = "START";
+  }
   if (!state.user) {
-    showToast("Executive door is locked. Sign in to enter.");
+    sessionStorage.setItem("ib_after_login", "tracks");
     openSignInModal();
     return;
   }
-  if (state.entrancePlaying) return;
-  state.entrancePlaying = true;
-
-  document.getElementById("navbar-wrap").classList.add("nav-hidden");
-  const hero = document.getElementById("hero-left-block");
-  if (hero) { hero.style.opacity = "0"; hero.style.pointerEvents = "none"; }
-  document.getElementById("scene-scrim").classList.add("clear");
-  document.getElementById("entrance-overlay").classList.add("active");
-
-  const l1 = document.getElementById("callout-line-1");
-  const l2 = document.getElementById("callout-line-2");
-  l1.textContent = "Walking the Corporate Alley";
-  l2.textContent = "Approaching Executive Tower · 24F";
-
-  Boardroom3D.playThreeSecondEntrance(
-    p => {
-      if (p > 0.72) {
-        l1.textContent = "Final Boss Is Waiting";
-        l2.textContent = "Panelists Seated at the Table";
-      } else if (p > 0.42) {
-        l1.textContent = "Entering Interview Shortly";
-        l2.textContent = "Glass Executive Doors Opening";
-      }
-    },
-    () => finishEntrance()
-  );
+  navigateTo("tracks");
 }
 
 function skipEntranceTransition() {
@@ -397,13 +386,7 @@ async function handleSignInSubmit(e) {
         cred = await window.firebase.auth().signInWithEmailAndPassword(email, password);
       }
       const idToken = await cred.user.getIdToken(true);
-      const data = await API.googleSignIn(idToken);
-      state.token = data.token;
-      localStorage.setItem("ib_token", data.token);
-      applyAuthenticatedUser(data.user);
-      closeSignInModal();
-      const label = data.storage === "firestore" ? "Firestore" : "your private session";
-      showToast(`Signed in as ${data.user.name}. Progress saved to ${label}.`);
+      await exchangeFirebaseIdToken(idToken);
     } catch (err) {
       const code = err?.code || "";
       if (code === "auth/operation-not-allowed") {
@@ -435,7 +418,12 @@ async function completeSignIn(name, email) {
     localStorage.setItem("ib_token", data.token);
     applyAuthenticatedUser(data.user);
     closeSignInModal();
-    showToast(`Door unlocked for ${data.user.name}. Press Start to enter.`);
+    if (sessionStorage.getItem("ib_after_login") === "tracks") {
+      sessionStorage.removeItem("ib_after_login");
+      navigateTo("tracks");
+    } else {
+      showToast(`Welcome, ${data.user.name}.`);
+    }
   } catch (err) {
     showToast(err.message);
   }
@@ -444,12 +432,8 @@ async function completeSignIn(name, email) {
 function applyAuthenticatedUser(user) {
   state.user = user;
   renderAuthNav();
+  renderHomeStatsWidget();
   Boardroom3D.setDoorUnlocked(Boolean(user));
-  document.getElementById("hero-signin-btn").style.display = user ? "none" : "inline-flex";
-  document.getElementById("hero-start-btn").textContent = user ? "Enter Boardroom →" : "Start →";
-  document.getElementById("door-status-pill").innerHTML = user
-    ? "<span>🔓</span><span>Door Unlocked · Scroll Alley or Enter</span>"
-    : "<span>🔒</span><span>Door Locked · Sign In to Unlock</span>";
   const adminNavBtn = document.getElementById("nav-admin-btn");
   if (adminNavBtn) {
     adminNavBtn.style.display = user?.isAdmin ? "" : "none";
@@ -459,7 +443,6 @@ function applyAuthenticatedUser(user) {
     return;
   }
   requestAnimationFrame(updateFocusPointer);
-  updateHomeAlleyScroll();
 }
 
 async function signOut() {
@@ -1261,9 +1244,11 @@ document.addEventListener("click", e => {
 });
 
 window.addEventListener("DOMContentLoaded", async () => {
+  document.body.classList.add("home-mode");
   Boardroom3D.init(toggle2DMode);
+  Boardroom3D.setDoorUnlocked(true);
+  Boardroom3D.focusBoardroom(null);
   updateFocusPointer();
-  updateHomeAlleyScroll();
   try {
     const [config, me, tracks] = await Promise.all([API.getConfig(), API.me(), API.getTracks()]);
     initFirebaseClient(config);
@@ -1271,6 +1256,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (me.user) {
       const rep = await API.getReport().catch(() => null);
       if (rep?.attempts) state.attempts = rep.attempts;
+      if (rep?.rematches) state.rematches = rep.rematches;
     }
     Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
     applyAuthenticatedUser(me.user || null);
@@ -1290,5 +1276,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   } catch (_) {
     renderAuthNav();
+    renderHomeStatsWidget();
+  } finally {
+    authLoaded = true;
+    if (resolveAuthReady) resolveAuthReady();
   }
 });

@@ -154,6 +154,13 @@
     }
     if (showDmgPopup && dropped) {
       showDamageNumber(dropAmount);
+      const flame = document.getElementById("battle-flame-bar");
+      if (flame && !prefersReducedMotion()) {
+        flame.classList.remove("flaring");
+        void flame.offsetWidth;
+        flame.classList.add("flaring");
+        setTimeout(() => flame.classList.remove("flaring"), 680);
+      }
     }
     text.textContent = defeated ? "DEFEATED · 0 HP" : `${Math.round(safeHp)} HP`;
   }

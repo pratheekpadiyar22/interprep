@@ -516,10 +516,112 @@ async function loadTracksFromServer() {
   }
 }
 
+let introTypeTimer = null;
+let vsTimer = null;
+let vsDoneCallback = null;
+let fireObserver = null;
+
+function observePixelFire() {
+  if (!("IntersectionObserver" in window)) {
+    document.querySelectorAll(".opponent-card-slot").forEach(el => el.classList.add("in-view"));
+    return;
+  }
+  if (fireObserver) fireObserver.disconnect();
+  fireObserver = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      entry.target.classList.toggle("in-view", entry.isIntersecting);
+    });
+  }, { threshold: 0.1 });
+  document.querySelectorAll(".opponent-card-slot").forEach(el => fireObserver.observe(el));
+}
+window.observePixelFire = observePixelFire;
+
+document.addEventListener("visibilitychange", () => {
+  document.body.classList.toggle("tab-paused", document.hidden);
+});
+
+function toggleCardFlip(btnEl, event) {
+  if (event) event.stopPropagation();
+  const card = btnEl?.closest?.(".opponent-card");
+  if (!card) return;
+  card.classList.toggle("flipped");
+}
+
+function typeBossIntro(subTrack) {
+  const game = window.InterPrepGame;
+  const box = document.getElementById("boss-intro-box");
+  const avatar = document.getElementById("boss-intro-avatar");
+  const nameEl = document.getElementById("boss-intro-name");
+  const textEl = document.getElementById("boss-intro-text");
+  if (!game || !box || !textEl) return;
+
+  const roundMode = document.getElementById("round-select")?.value || "Full";
+  const persona = game.getInterviewerForTrackRound(subTrack, roundMode === "Full" ? "Technical" : roundMode);
+  if (avatar) { avatar.src = persona.portrait; avatar.alt = persona.name; avatar.style.borderColor = persona.accent; }
+  if (nameEl) { nameEl.textContent = persona.name; nameEl.style.color = persona.accent; }
+  box.style.display = "flex";
+  box.style.borderLeftColor = persona.accent;
+
+  if (introTypeTimer) { clearInterval(introTypeTimer); introTypeTimer = null; }
+  const full = persona.introLine || "Ready to begin?";
+  if (Boardroom3D.prefersReducedMotion()) {
+    textEl.textContent = `"${full}"`;
+    return;
+  }
+  let idx = 0;
+  textEl.textContent = "\"";
+  introTypeTimer = setInterval(() => {
+    idx += 1;
+    textEl.textContent = `"${full.slice(0, idx)}${idx >= full.length ? "\"" : ""}`;
+    if (idx >= full.length) {
+      clearInterval(introTypeTimer);
+      introTypeTimer = null;
+    }
+  }, 24);
+}
+
+function showVsScreen(session, onDone) {
+  const overlay = document.getElementById("vs-screen");
+  const game = window.InterPrepGame;
+  if (!overlay || !session || !game) {
+    if (typeof onDone === "function") onDone();
+    return;
+  }
+  const q = session.queue[session.index];
+  const p = game.getInterviewer(q.persona);
+  const diffMeta = game.getDifficultyMeta(session.difficulty || q.difficulty);
+
+  const trackLbl = document.getElementById("vs-track-label");
+  const portrait = document.getElementById("vs-boss-portrait");
+  const bossName = document.getElementById("vs-boss-name");
+  const bossRole = document.getElementById("vs-boss-role");
+  const diffLbl = document.getElementById("vs-diff-label");
+  if (trackLbl) trackLbl.textContent = `${session.subTrack} · ${q.round}`;
+  if (portrait) { portrait.src = p.portrait; portrait.alt = p.name; }
+  if (bossName) bossName.textContent = p.name;
+  if (bossRole) bossRole.textContent = p.role;
+  if (diffLbl) diffLbl.innerHTML = `${game.getSkullHtml(session.difficulty || q.difficulty)} <span>${diffMeta.name}</span>`;
+
+  vsDoneCallback = onDone;
+  overlay.classList.add("open");
+  if (vsTimer) clearTimeout(vsTimer);
+  vsTimer = setTimeout(() => skipVsScreen(), 2000);
+}
+
+function skipVsScreen() {
+  if (vsTimer) { clearTimeout(vsTimer); vsTimer = null; }
+  const overlay = document.getElementById("vs-screen");
+  if (overlay) overlay.classList.remove("open");
+  const cb = vsDoneCallback;
+  vsDoneCallback = null;
+  if (typeof cb === "function") cb();
+}
+
 function selectSubTrack(name) {
   state.selectedSubTrack = name;
   document.getElementById("selected-track-pill").textContent = `Selected: ${name}`;
   Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
+  typeBossIntro(name);
 }
 
 let pendingRematchQuestionId = null;
@@ -637,8 +739,10 @@ async function confirmStartInterview() {
     });
     state.session = data.session;
     state.interviewActive = true;
-    navigateTo("boardroom");
-    loadCurrentBoss();
+    showVsScreen(state.session, () => {
+      navigateTo("boardroom");
+      loadCurrentBoss();
+    });
   } catch (err) {
     exitInterviewFullscreen();
     showToast(err.message);
@@ -879,8 +983,10 @@ async function advanceToNextBoss() {
     const data = await API.nextBoss(state.session.id);
     state.session = data.session;
     state.interviewActive = true;
-    navigateTo("boardroom");
-    loadCurrentBoss();
+    showVsScreen(state.session, () => {
+      navigateTo("boardroom");
+      loadCurrentBoss();
+    });
   } catch (err) {
     showToast(err.message);
   }

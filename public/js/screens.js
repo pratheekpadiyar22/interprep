@@ -69,38 +69,88 @@
       const stripTextColor = isAmber ? "#172033" : "#FFFFFF";
       const stripBg = isAmber ? "#F59E0B" : persona.accent;
       const shownDiff = diffLabel === "Standard" ? persona.difficulty : diffLabel;
+      const diffMeta = game ? game.getDifficultyMeta(shownDiff) : { count: 1, fire: "sm", name: shownDiff };
+      const skullHtml = game ? game.getSkullHtml(shownDiff) : "";
+      const stats = game ? game.getTrackStats(s.name, roundMode, attempts) : { bestScore: null, stamp: null };
+
+      const statusStamp = stats.stamp === "defeated"
+        ? `<span class="boss-stamp defeated" aria-label="Defeated">★ DEFEATED</span>`
+        : stats.stamp === "rematch"
+          ? `<span class="boss-stamp rematch" aria-label="Rematch">REMATCH</span>`
+          : "";
 
       return `
-        <button type="button"
-          class="opponent-card ${sel ? "selected" : ""}"
-          style="--strip-bg:${esc(stripBg)};--strip-fg:${esc(stripTextColor)};"
-          aria-pressed="${sel ? "true" : "false"}"
-          onclick="selectSubTrack('${escJsArg(s.name)}')">
-          ${sel ? `<span class="challenger-stamp" aria-hidden="true">CHALLENGER READY</span>` : ""}
-          <div class="opponent-top">
-            <div class="opponent-portrait-frame">
-              <img class="opponent-portrait" src="${esc(persona.portrait)}" alt="${esc(persona.name)}" />
-            </div>
-            <div class="opponent-id">
-              <div class="opponent-track">${esc(s.name)}</div>
-              <div class="opponent-role">${esc(persona.role)}</div>
-              <div class="opponent-meta-row">
-                <span class="opponent-diff-pill">${esc(shownDiff)}</span>
-                <span class="opponent-beaten-pill">${beatenCount}/3 BEATEN</span>
+        <div class="opponent-card-slot ${sel ? "selected" : ""}" data-fire="${esc(diffMeta.fire)}">
+          <div class="pixel-fire" aria-hidden="true">
+            <span class="pf-col c1"></span>
+            <span class="pf-col c2"></span>
+            <span class="pf-col c3"></span>
+            <span class="pf-col c4"></span>
+            <span class="pf-col c5"></span>
+            <span class="pf-col c6"></span>
+            <span class="pf-col c7"></span>
+          </div>
+          <div class="opponent-flip-wrap">
+            <div class="opponent-card ${sel ? "selected" : ""}"
+              role="button"
+              tabindex="0"
+              style="--strip-bg:${esc(stripBg)};--strip-fg:${esc(stripTextColor)};"
+              aria-pressed="${sel ? "true" : "false"}"
+              onclick="selectSubTrack('${escJsArg(s.name)}')"
+              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectSubTrack('${escJsArg(s.name)}');}">
+              <div class="card-face card-front">
+                ${sel ? `<span class="challenger-stamp" aria-hidden="true">CHALLENGER READY</span>` : statusStamp}
+                <div class="opponent-top">
+                  <div class="opponent-portrait-frame">
+                    <img class="opponent-portrait" src="${esc(persona.portrait)}" alt="${esc(persona.name)}" />
+                  </div>
+                  <div class="opponent-id">
+                    <div class="opponent-track">${esc(s.name)}</div>
+                    <div class="opponent-role">${esc(persona.role)}</div>
+                    <div class="opponent-meta-row">
+                      <span class="opponent-diff-pill">${skullHtml}<span>${esc(diffMeta.name)}</span></span>
+                      <span class="opponent-beaten-pill">${beatenCount}/3</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="opponent-name-strip">
+                  <span>${esc(persona.name)}</span>
+                  <button type="button" class="card-flip-btn" onclick="toggleCardFlip(this, event)" aria-label="Show stats for ${esc(s.name)}">↺ Stats</button>
+                </div>
+                <p class="opponent-personality">${esc(persona.personality)}</p>
+                ${mapItem ? `
+                  <div class="opponent-mini-map">
+                    ${mapItem.rounds.map((r, i) => `
+                      <span class="mini-node ${r.beaten ? "beaten" : ""}">${r.beaten ? "✓ " : ""}${esc(r.round)}</span>
+                      ${i < 2 ? `<span class="mini-arrow" aria-hidden="true">→</span>` : ""}
+                    `).join("")}
+                  </div>
+                ` : ""}
+              </div>
+
+              <div class="card-face card-back">
+                <div class="opponent-name-strip">
+                  <span>${esc(persona.name)}</span>
+                  <button type="button" class="card-flip-btn" onclick="toggleCardFlip(this, event)" aria-label="Back to card front">↺ Front</button>
+                </div>
+                <div class="card-back-stats">
+                  <div class="cb-stat">
+                    <span class="cb-label">STRENGTH</span>
+                    <span class="cb-value">${esc(persona.strength || "Structured judgment")}</span>
+                  </div>
+                  <div class="cb-stat">
+                    <span class="cb-label">STYLE</span>
+                    <span class="cb-value">${esc(persona.style || persona.personality)}</span>
+                  </div>
+                  <div class="cb-stat">
+                    <span class="cb-label">MY BEST SCORE</span>
+                    <span class="cb-value cb-score">${stats.bestScore !== null ? `${Math.round(stats.bestScore)} / 100` : "Not attempted"}</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-          <div class="opponent-name-strip">${esc(persona.name)}</div>
-          <p class="opponent-personality">${esc(persona.personality)}</p>
-          ${mapItem ? `
-            <div class="opponent-mini-map">
-              ${mapItem.rounds.map((r, i) => `
-                <span class="mini-node ${r.beaten ? "beaten" : ""}">${r.beaten ? "✓ " : ""}${esc(r.round)}</span>
-                ${i < 2 ? `<span class="mini-arrow" aria-hidden="true">→</span>` : ""}
-              `).join("")}
-            </div>
-          ` : ""}
-        </button>`;
+        </div>`;
     }).join("");
 
     const soonHtml = comingSoon.length
@@ -113,6 +163,9 @@
     const gridEl = document.getElementById("tracks-grid");
     gridEl.classList.toggle("has-selection", openSubs.some(s => s.name === selectedSubTrack));
     gridEl.innerHTML = cardsHtml + soonHtml;
+    if (typeof global.observePixelFire === "function") {
+      global.observePixelFire();
+    }
 
     const bossMapContainer = document.getElementById("tracks-boss-map");
     if (bossMapContainer) {
@@ -226,6 +279,10 @@
     document.getElementById("feedback-actions").innerHTML = session && session.index + 1 < session.queue.length
       ? `${shareBtn}<button class="btn" onclick="navigateTo('report')">View Report</button><button class="btn btn-gold" onclick="advanceToNextBoss()">Next Boss: ${esc(session.queue[session.index + 1].round)} →</button>`
       : `${shareBtn}<button class="btn" onclick="navigateTo('tracks')">New Track</button><button class="btn btn-gold" onclick="navigateTo('report')">Open Full Report →</button>`;
+
+    if (defeated && game && typeof game.playVictoryConfetti === "function" && session) {
+      game.playVictoryConfetti();
+    }
   }
 
   function downloadLatestResultCard() {

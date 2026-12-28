@@ -744,13 +744,64 @@
 }
 
 /* ================= STREAMLINED INTERVIEW SCREEN ================= */
+.battle-portrait-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 .battle-portrait-sm {
+  position: relative;
+  z-index: 1;
   width: 38px;
   height: 38px;
   border-radius: 50%;
   border: 2px solid var(--primary);
-  background: var(--surface);
+  background: #FFF4E0;
   flex-shrink: 0;
+}
+
+/* Calm low pixel flame under interviewer's frame; flares briefly on HP hit */
+.battle-flame-bar {
+  position: relative;
+  z-index: 0;
+  width: 30px;
+  height: 7px;
+  margin-top: -3px;
+  background: linear-gradient(180deg, #FFE047 0%, #FF6B00 72%, #B3202A 100%);
+  border: 1.5px solid #6E1017;
+  border-top: none;
+  border-radius: 0 0 3px 3px;
+  opacity: 0.72;
+  pointer-events: none;
+  transform-origin: top center;
+  animation: calmLowFlame 2.2s ease-in-out infinite;
+}
+
+.battle-flame-bar.flaring {
+  opacity: 1;
+  animation: hitFlameFlare 0.65s ease-out;
+}
+
+@keyframes calmLowFlame {
+  0%, 100% { transform: scaleY(0.88); }
+  50% { transform: scaleY(1.1); }
+}
+
+@keyframes hitFlameFlare {
+  0% { transform: scaleY(1); filter: brightness(1); }
+  30% { transform: scaleY(2.2) scaleX(1.22); filter: brightness(1.3); }
+  100% { transform: scaleY(0.95); filter: brightness(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-flame-bar,
+  .battle-flame-bar.flaring {
+    animation: none !important;
+    transform: none;
+  }
 }
 
 .battle-meta-sub {

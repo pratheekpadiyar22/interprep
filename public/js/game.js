@@ -37,6 +37,9 @@
       shortRole: "HR",
       personality: "Warm, reassuring & values-driven",
       difficulty: "Balanced",
+      strength: "Storytelling & ownership",
+      style: "Conversational & empathetic",
+      introLine: "Relax, tell me who you really are — and what you owned.",
       accent: "#0D9488",
       accentSoft: "#F0FDFA",
       badgeClass: "badge-rohan",
@@ -73,6 +76,9 @@
       shortRole: "Banker",
       personality: "Brisk, crisp & numbers-first",
       difficulty: "Tough",
+      strength: "Valuation & speed math",
+      style: "Rapid-fire & commercial",
+      introLine: "Keep it sharp. Give me the driver, then the number.",
       accent: "#4F46E5",
       accentSoft: "#EEF2FF",
       badgeClass: "badge-daniel",
@@ -109,6 +115,9 @@
       shortRole: "Audit",
       personality: "Measured, sceptical & evidence-led",
       difficulty: "Stress",
+      strength: "Standards & audit judgement",
+      style: "Probing & sceptical",
+      introLine: "Convince me with evidence, not confident guesses.",
       accent: "#D97706",
       accentSoft: "#FFFBEB",
       badgeClass: "badge-vikram",
@@ -371,15 +380,120 @@
     a.remove();
   }
 
+  // Crisp pixel skull SVG (renders identically on Windows & Android)
+  const PIXEL_SKULL_SVG = `<svg class="pixel-skull" viewBox="0 0 12 12" width="13" height="13" shape-rendering="crispEdges" aria-hidden="true">
+    <rect x="3" y="1" width="6" height="1" fill="#FFF4E0"/>
+    <rect x="2" y="2" width="8" height="5" fill="#FFF4E0"/>
+    <rect x="3" y="7" width="6" height="2" fill="#FFF4E0"/>
+    <rect x="4" y="9" width="1" height="2" fill="#FFF4E0"/>
+    <rect x="7" y="9" width="1" height="2" fill="#FFF4E0"/>
+    <rect x="3" y="4" width="2" height="2" fill="#6E1017"/>
+    <rect x="7" y="4" width="2" height="2" fill="#6E1017"/>
+    <rect x="5" y="6" width="2" height="1" fill="#6E1017"/>
+  </svg>`;
+
+  function getDifficultyMeta(diffLabel) {
+    const d = String(diffLabel || "Standard").toLowerCase();
+    if (d === "stress") return { count: 3, fire: "lg", name: "Stress" };
+    if (d === "tough") return { count: 2, fire: "md", name: "Tough" };
+    return { count: 1, fire: "sm", name: d === "balanced" ? "Balanced" : "Standard" };
+  }
+
+  function getSkullHtml(diffLabel) {
+    const meta = getDifficultyMeta(diffLabel);
+    return `<span class="skull-row" aria-label="${meta.count} skull difficulty">${PIXEL_SKULL_SVG.repeat(meta.count)}</span>`;
+  }
+
+  function getTrackStats(subTrack, roundMode, attempts) {
+    const relevant = (attempts || []).filter(a => a.questionObj?.subTrack === subTrack);
+    const inScope = roundMode && roundMode !== "Full"
+      ? relevant.filter(a => a.questionObj?.round === roundMode)
+      : relevant;
+    const bestScore = inScope.length
+      ? Math.max(...inScope.map(a => Number(a.bestScore ?? a.total ?? 0)))
+      : (relevant.length ? Math.max(...relevant.map(a => Number(a.bestScore ?? a.total ?? 0))) : null);
+
+    let stamp = null;
+    if (roundMode && roundMode !== "Full") {
+      if (inScope.some(a => a.defeated || Number(a.bestScore) >= 70)) stamp = "defeated";
+      else if (inScope.length > 0) stamp = "rematch";
+    } else {
+      const beatenRounds = new Set(
+        relevant.filter(a => a.defeated || Number(a.bestScore) >= 70).map(a => a.questionObj?.round)
+      );
+      if (beatenRounds.has("HR") && beatenRounds.has("Technical") && beatenRounds.has("Case")) {
+        stamp = "defeated";
+      } else if (relevant.length > 0 && relevant.some(a => !a.defeated && Number(a.bestScore) < 70)) {
+        stamp = "rematch";
+      } else if (beatenRounds.size > 0) {
+        stamp = "defeated";
+      }
+    }
+    return { bestScore, stamp, totalAttempts: relevant.length };
+  }
+
+  // Lightweight pixel confetti burst (26 particles mobile / 42 desktop; skipped under reduced-motion)
+  function playVictoryConfetti() {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const canvas = document.getElementById("confetti-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = canvas.width = window.innerWidth;
+    const h = canvas.height = window.innerHeight;
+    canvas.style.display = "block";
+
+    const isMobile = w < 640;
+    const count = isMobile ? 26 : 42;
+    const colors = ["#F5C542", "#FF6B00", "#15803D", "#2F5BEA", "#FFF4E0", "#B3202A"];
+    const particles = Array.from({ length: count }, () => ({
+      x: w * (0.2 + Math.random() * 0.6),
+      y: h * 0.28 + (Math.random() - 0.5) * 40,
+      vx: (Math.random() - 0.5) * (isMobile ? 7 : 10),
+      vy: -5 - Math.random() * (isMobile ? 5 : 7),
+      size: Math.random() > 0.5 ? 8 : 6,
+      color: colors[Math.floor(Math.random() * colors.length)]
+    }));
+
+    const started = performance.now();
+    const duration = 1550;
+
+    function tick(now) {
+      const elapsed = now - started;
+      if (elapsed >= duration) {
+        ctx.clearRect(0, 0, w, h);
+        canvas.style.display = "none";
+        return;
+      }
+      ctx.clearRect(0, 0, w, h);
+      ctx.globalAlpha = Math.max(0, 1 - elapsed / duration);
+      particles.forEach(p => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.28;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+      });
+      ctx.globalAlpha = 1;
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
   global.InterPrepGame = {
     INTERVIEWERS,
     ROUNDS,
     getInterviewer,
     getInterviewerForTrackRound,
+    getDifficultyMeta,
+    getSkullHtml,
+    getTrackStats,
     computeBossHealth,
     getReactiveLine,
     computeBossMap,
     computeBadges,
+    playVictoryConfetti,
     downloadResultCard
   };
 })(window);

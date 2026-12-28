@@ -288,7 +288,7 @@
     addPart(mono, new THREE.BoxGeometry(1.18, 2.15, 0.12), mats.glassClear, [0, 1.15, 0], [0, 0, 0], true, false);
     addPart(mono, new THREE.BoxGeometry(1.24, 0.14, 0.24), mats.brass, [0, 0.07, 0], [0, 0, 0], true, true);
     addPart(mono, new THREE.BoxGeometry(1.24, 0.06, 0.15), mats.brass, [0, 2.24, 0], [0, 0, 0], false, false);
-    const monoSign = new THREE.MeshBasicMaterial({ map: createSignTexture(THREE, "BOSS FIGHTS", "TOWER · WALK STRAIGHT →", false) });
+    const monoSign = new THREE.MeshBasicMaterial({ map: createSignTexture(THREE, "INTERPREP", "TOWER · WALK STRAIGHT →", false) });
     addPart(mono, new THREE.PlaneGeometry(1.06, 0.42), monoSign, [0, 1.56, 0.07], [0, 0, 0], false, false);
     alley.add(mono);
 

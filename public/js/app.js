@@ -225,9 +225,14 @@ function showToast(msg) {
 function updateFocusPointer() {
   const ptr = document.getElementById("nav-focus-pointer");
   const btn = document.querySelector(`.nav-link[data-page='${state.currentPage}']`);
-  if (!ptr || !btn) return;
+  if (!ptr) return;
+  if (!btn) {
+    ptr.style.opacity = "0";
+    return;
+  }
+  ptr.style.opacity = "1";
   ptr.style.width = `${btn.offsetWidth}px`;
-  ptr.style.transform = `translateX(${btn.offsetLeft - 3}px)`;
+  ptr.style.transform = `translateX(${btn.offsetLeft}px)`;
 }
 
 let authLoaded = false;
@@ -281,11 +286,17 @@ function navigateTo(page) {
   state.currentPage = page;
   document.querySelectorAll(".page-view").forEach(el => el.classList.remove("active"));
   document.getElementById(`view-${page}`)?.classList.add("active");
-  document.querySelectorAll(".nav-link").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+  document.querySelectorAll(".nav-link").forEach(b => {
+    const isAct = b.dataset.page === page;
+    b.classList.toggle("active", isAct);
+    if (isAct) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
 
   const scrim = document.getElementById("scene-scrim");
   const navWrap = document.getElementById("navbar-wrap");
   document.body.classList.toggle("home-mode", page === "home");
+  document.body.classList.toggle("arena-mode", page === "tracks");
   if (page === "home") {
     scrim.classList.remove("clear");
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -469,20 +480,49 @@ async function signOut() {
   navigateTo("home");
 }
 
+function toggleAccountMenu() {
+  const menu = document.getElementById("account-dropdown");
+  const btn = document.getElementById("btn-account-menu");
+  if (!menu) return;
+  const open = !menu.classList.contains("open");
+  menu.classList.toggle("open", open);
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+}
+
+function closeAccountMenu() {
+  const menu = document.getElementById("account-dropdown");
+  const btn = document.getElementById("btn-account-menu");
+  if (menu) menu.classList.remove("open");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 function renderAuthNav() {
   const a = document.getElementById("nav-auth-area");
   if (!state.user) {
-    a.innerHTML = "<button class='btn btn-gold btn-sm' onclick='openSignInModal()'>Sign In</button>";
+    a.innerHTML = "<button type='button' class='signin-quiet-link' onclick='openSignInModal()'>Sign in</button>";
     return;
   }
   const safeName = String(state.user.name || "Student").replace(/[<>&"']/g, "");
-  const firstName = safeName.split(" ")[0];
   const rawPhoto = String(state.user.photoURL || "");
   const safePhoto = /^https?:\/\//i.test(rawPhoto) ? rawPhoto.replace(/[<>"']/g, "") : "";
   const avatarInner = safePhoto
     ? `<img src='${safePhoto}' alt='' style='width:100%;height:100%;border-radius:50%;object-fit:cover;' referrerpolicy='no-referrer' />`
     : safeName.slice(0, 2).toUpperCase();
-  a.innerHTML = `<div class='user-pill'><span class='user-avatar'>${avatarInner}</span><span>${firstName}</span></div><button class='btn btn-sm' onclick='signOut()'>Out</button>`;
+  const beatenCount = (state.attempts || []).filter(x => x.defeated || Number(x.bestScore) >= 70).length;
+  const adminItem = state.user.isAdmin
+    ? `<button type='button' role='menuitem' onclick="closeAccountMenu();navigateTo('admin')">Admin</button>`
+    : "";
+  a.innerHTML = `
+    <div class='account-menu-wrap'>
+      <button type='button' class='account-trigger' id='btn-account-menu' aria-haspopup='menu' aria-expanded='false' aria-label='Account menu for ${safeName}, ${beatenCount} bosses beaten' onclick='toggleAccountMenu()'>
+        <span class='user-avatar'>${avatarInner}</span>
+        <span class='beaten-badge-nav' title='Bosses beaten'>★ ${beatenCount}</span>
+      </button>
+      <div class='account-dropdown' id='account-dropdown' role='menu'>
+        ${adminItem}
+        <button type='button' role='menuitem' class='danger' onclick="closeAccountMenu();signOut()">Sign out</button>
+      </div>
+    </div>`;
 }
 
 async function loadTracksFromServer() {
@@ -492,7 +532,12 @@ async function loadTracksFromServer() {
       state.user ? API.getReport().catch(() => null) : Promise.resolve(null)
     ]);
     state.tracks = tracksRes.tracks || [];
-    if (reportRes?.attempts) state.attempts = reportRes.attempts;
+    if (reportRes?.attempts) {
+      state.attempts = reportRes.attempts;
+      if (reportRes.rematches) state.rematches = reportRes.rematches;
+      renderAuthNav();
+      renderHomeStatsWidget();
+    }
     Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
   } catch (err) {
     showToast(err.message);
@@ -1024,6 +1069,8 @@ async function loadReportScreen() {
     const data = await API.getReport();
     state.attempts = data.attempts || [];
     state.rematches = data.rematches || [];
+    renderAuthNav();
+    renderHomeStatsWidget();
     Screens.renderReport(data, state.tracks);
   } catch (err) {
     if (err.status === 401 || err.requiresAuth) {
@@ -1120,7 +1167,14 @@ window.addEventListener("mousemove", e => {
     glass.style.setProperty("--my", `${(((e.clientY - r.top) / r.height) * 100).toFixed(1)}%`);
   }
 }, { passive: true });
-window.addEventListener("scroll", updateHomeAlleyScroll, { passive: true });
+window.addEventListener("scroll", () => {
+  document.body.classList.toggle("nav-scrolled", window.scrollY > 24);
+  updateHomeAlleyScroll();
+}, { passive: true });
+document.addEventListener("click", e => {
+  if (!e.target.closest?.(".session-menu-wrap")) closeSessionMenu();
+  if (!e.target.closest?.(".account-menu-wrap")) closeAccountMenu();
+});
 window.addEventListener("resize", () => { Boardroom3D.handleResize(); updateFocusPointer(); updateHomeAlleyScroll(); });
 /* ================= ANTI-CHEAT: FULLSCREEN LOCK, TAB-SWITCH, FOCUS-LOSS, VOICE-ONLY & NON-COPYABLE QUESTIONS ================= */
 function handleFullscreenExitEvent() {

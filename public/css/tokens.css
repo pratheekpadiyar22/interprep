@@ -32,6 +32,32 @@
   --font-display: 'Inter', system-ui, -apple-system, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, sans-serif;
 
+  /* Adaptive Page Theme Variables (Default: Light Frosted Glass + Blue Active Bubble) */
+  --theme-transition: 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  --page-bg: #F7F9FC;
+  --page-heading: #172033;
+  --accent-primary: #2F5BEA;
+  --accent-primary-hover: #2449C7;
+  --accent-soft: #EEF2FF;
+  --accent-border: rgba(47, 91, 234, 0.28);
+
+  --nav-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(246, 250, 255, 0.30) 52%, rgba(255, 255, 255, 0.44) 100%);
+  --nav-bg-fallback: rgba(255, 255, 255, 0.95);
+  --nav-border: rgba(255, 255, 255, 0.88);
+  --nav-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.08) 100%);
+  --nav-shadow: 0 12px 32px rgba(23, 32, 51, 0.14), 0 1px 4px rgba(23, 32, 51, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(255, 255, 255, 0.38);
+  --nav-text: #172033;
+  --nav-text-muted: #404B5E;
+  --nav-track-bg: rgba(15, 27, 46, 0.065);
+  --nav-track-border: rgba(15, 27, 46, 0.07);
+  --nav-active-bg: #2F5BEA;
+  --nav-active-text: #FFFFFF;
+  --nav-brand-bg: #2F5BEA;
+  --nav-brand-fg: #FFFFFF;
+  --nav-pill-bg: rgba(255, 255, 255, 0.86);
+  --nav-pill-border: rgba(255, 255, 255, 0.94);
+  --nav-pill-text: #172033;
+
   /* 8px Spacing Grid */
   --sp-1: 8px;
   --sp-2: 16px;
@@ -100,13 +126,94 @@ html {
 html,
 body {
   min-height: 100%;
-  background: var(--bg);
+  background-color: var(--page-bg);
   color: var(--text);
   font-family: var(--font-body);
   font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
+  transition: background-color var(--theme-transition), color var(--theme-transition);
+}
+
+/* Tracks Page ("Arena Mode") — Deep Red Translucent Glass Nav, Gold Edge, #FFF1F1 Tint */
+body.arena-mode {
+  --page-bg: #FFF1F1;
+  --page-heading: #8F1820;
+  --primary: #B3202A;
+  --primary-hover: #8F1820;
+  --primary-soft: #FFE1E3;
+  --accent-primary: #B3202A;
+  --accent-primary-hover: #8F1820;
+  --accent-soft: #FFE1E3;
+  --accent-border: rgba(179, 32, 42, 0.34);
+
+  --nav-bg: linear-gradient(180deg, rgba(179, 32, 42, 0.90) 0%, rgba(154, 24, 33, 0.82) 56%, rgba(179, 32, 42, 0.88) 100%);
+  --nav-bg-fallback: rgba(179, 32, 42, 0.96);
+  --nav-border: rgba(245, 197, 66, 0.82);
+  --nav-sheen: linear-gradient(180deg, rgba(255, 244, 224, 0.24) 0%, rgba(255, 244, 224, 0.03) 100%);
+  --nav-shadow: 0 12px 32px rgba(110, 16, 23, 0.28), 0 0 0 1px rgba(245, 197, 66, 0.28), inset 0 1px 0 rgba(245, 197, 66, 0.52), inset 0 -1px 0 rgba(110, 16, 23, 0.35);
+  --nav-text: #FFFFFF;
+  --nav-text-muted: rgba(255, 255, 255, 0.88);
+  --nav-track-bg: rgba(110, 16, 23, 0.42);
+  --nav-track-border: rgba(245, 197, 66, 0.30);
+  --nav-active-bg: #FFFFFF;
+  --nav-active-text: #B3202A;
+  --nav-brand-bg: #F5C542;
+  --nav-brand-fg: #6E1017;
+  --nav-pill-bg: rgba(110, 16, 23, 0.50);
+  --nav-pill-border: rgba(245, 197, 66, 0.48);
+  --nav-pill-text: #FFFFFF;
+
+  --gold: #B3202A;
+  --gold-bright: #D12B37;
+  --gold-deep: #8F1820;
+  --gold-text: #B3202A;
+}
+
+body.arena-mode .btn-gold {
+  box-shadow: 0 2px 10px rgba(179, 32, 42, 0.30);
+}
+
+body.arena-mode .btn-gold:hover:not(:disabled) {
+  box-shadow: 0 4px 14px rgba(179, 32, 42, 0.38);
+}
+
+body.arena-mode .badge-gold {
+  background: #FFE1E3;
+  color: #8F1820;
+  border-color: rgba(179, 32, 42, 0.30);
+}
+
+#scene-scrim,
+#boardroom-canvas {
+  transition: background var(--theme-transition), opacity var(--theme-transition);
+}
+
+body.arena-mode #scene-scrim {
+  background: #FFF1F1;
+  opacity: 0.94;
+}
+
+body.arena-mode #boardroom-canvas {
+  opacity: 0.14;
+}
+
+body.arena-mode .section-title,
+body.arena-mode .card-heading {
+  color: #8F1820;
+}
+
+body.arena-mode .btn-outline-nav,
+body.arena-mode .nav-actions .btn-sm {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(245, 197, 66, 0.65);
+  color: #FFFFFF;
+}
+
+body.arena-mode .nav-actions .btn-sm:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: #F5C542;
 }
 
 /* Visible accessible focus states */

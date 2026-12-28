@@ -203,6 +203,7 @@ function serializeSession(session) {
     followUpSource: isFollowUp ? (session.followUpSource || "bank-fallback") : null,
     activeTimerLabel: isFollowUp ? followUpType : questionDifficulty,
     activeTimeAllowedSeconds,
+    practiceMode: Boolean(session.practiceMode),
     questionStartedAt: session.questionStartedAt
   };
 }
@@ -398,7 +399,13 @@ app.get("/api/tracks", async (_req, res) => {
    INTERVIEW BOSS SESSION ROUTES (AUTHORITATIVE STATE)
    ========================================================= */
 app.post("/api/sessions", async (req, res) => {
-  const { subTrack = "Investment Banking", roundMode = "Full", difficulty = "Standard", rematchQuestionId = null } = req.body || {};
+  const {
+    subTrack = "Investment Banking",
+    roundMode = "Full",
+    difficulty = "Standard",
+    rematchQuestionId = null,
+    practiceMode = false
+  } = req.body || {};
 
   let allQuestions = [];
   try {
@@ -501,6 +508,7 @@ app.post("/api/sessions", async (req, res) => {
     followUpType: null,
     followUpSource: null,
     questionCompleted: false,
+    practiceMode: Boolean(practiceMode),
     activeTimeAllowedSeconds: getMainQuestionSeconds(queue[0]),
     conversation: [{ role: "interviewer", text: queue[0].question }],
     questionStartedAt: Date.now(),
@@ -621,6 +629,7 @@ app.post("/api/sessions/:id/answer", answerLimiter, async (req, res) => {
       focusLossCount: Math.max(0, Math.min(999, Math.round(Number(rawIntegrity.focusLossCount) || 0))),
       fullscreenExited: Boolean(rawIntegrity.fullscreenExited || endInterview),
       interviewEndedEarly: endInterview,
+      practiceMode: Boolean(session.practiceMode),
       voiceOnly: true
     };
     evalResult.timeTakenSeconds = timeTakenSeconds;

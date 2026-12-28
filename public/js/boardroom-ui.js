@@ -100,8 +100,24 @@
 
   let lastHp = 100;
   let dmgAnimTimer = null;
+  let dmgPopupTimer = null;
 
-  function updateHealthBar(hp, defeated) {
+  function prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function showDamageNumber(dropAmount) {
+    const popup = document.getElementById("boss-dmg-popup");
+    if (!popup || dropAmount <= 0) return;
+    popup.textContent = `-${Math.round(dropAmount)} HP`;
+    popup.classList.remove("show");
+    void popup.offsetWidth;
+    popup.classList.add("show");
+    clearTimeout(dmgPopupTimer);
+    dmgPopupTimer = setTimeout(() => popup.classList.remove("show"), prefersReducedMotion() ? 1200 : 1400);
+  }
+
+  function updateHealthBar(hp, defeated, showDmgPopup = false) {
     const safeHp = Math.max(0, Math.min(100, Number(hp) || 0));
     const hud = document.getElementById("boss-health-hud");
     const fill = document.getElementById("boss-hp-fill");
@@ -109,14 +125,14 @@
     const text = document.getElementById("boss-hp-text");
     if (!fill || !text) return;
 
-    const dropped = safeHp < lastHp;
+    const dropAmount = Math.max(0, lastHp - safeHp);
+    const dropped = dropAmount > 0;
     const increased = safeHp > lastHp;
     lastHp = safeHp;
 
     fill.style.width = safeHp + "%";
     if (ghost) {
       if (increased) {
-        // Snap ghost bar immediately when a fresh boss round resets HP upward.
         ghost.style.transition = "none";
         ghost.style.width = safeHp + "%";
         void ghost.offsetWidth;
@@ -128,7 +144,7 @@
     fill.classList.toggle("defeated", defeated);
     if (hud) {
       hud.classList.toggle("defeated", defeated);
-      if (dropped) {
+      if (dropped && !prefersReducedMotion()) {
         hud.classList.remove("taking-damage");
         void hud.offsetWidth;
         hud.classList.add("taking-damage");
@@ -136,7 +152,25 @@
         dmgAnimTimer = setTimeout(() => hud.classList.remove("taking-damage"), 450);
       }
     }
-    text.textContent = defeated ? "DEFEATED" : Math.round(safeHp) + " HP";
+    if (showDmgPopup && dropped) {
+      showDamageNumber(dropAmount);
+    }
+    text.textContent = defeated ? "DEFEATED · 0 HP" : `${Math.round(safeHp)} HP`;
+  }
+
+  function showReactionLine(personaKey, line, score) {
+    const box = document.getElementById("reaction-banner");
+    if (!box) return;
+    if (!line) {
+      box.style.display = "none";
+      box.textContent = "";
+      return;
+    }
+    const p = global.InterPrepGame?.getInterviewer(personaKey);
+    const band = score >= 70 ? "high" : score >= 50 ? "mid" : "low";
+    box.className = `reaction-banner ${band}`;
+    box.textContent = `${p ? p.name.split(" ")[0] : "Panel"}: "${line}"`;
+    box.style.display = "block";
   }
 
   const RING_CIRCUMFERENCE = 2 * Math.PI * 18; // r = 18
@@ -176,5 +210,5 @@
     }
   }
 
-  global.BoardroomUI = { updateOverlays, syncPanelPostureUI, updateHealthBar, updateTimerWidget };
+  global.BoardroomUI = { updateOverlays, syncPanelPostureUI, updateHealthBar, updateTimerWidget, showReactionLine };
 })(window);

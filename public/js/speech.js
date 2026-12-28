@@ -9,7 +9,132 @@
   let mediaRecorder = null, mediaStream = null, mediaChunks = [], isMediaRecording = false, abortMediaUpload = false;
   let currentAudio = null, currentAudioUrl = null, sharedAudio = null, audioUnlocked = false;
   let micPermissionPending = false, micPermissionTimer = null;
+  let waveCtx = null, waveAnalyser = null, waveRaf = null, waveStream = null;
   const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+  function prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function stopWaveform() {
+    if (waveRaf) { cancelAnimationFrame(waveRaf); waveRaf = null; }
+    if (waveCtx) { try { waveCtx.close(); } catch (_) {} waveCtx = null; }
+    waveAnalyser = null;
+    if (waveStream) {
+      waveStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      waveStream = null;
+    }
+    const canvas = document.getElementById("mic-waveform");
+    if (canvas) {
+      canvas.classList.remove("active");
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  function startWaveform(stream, ownsStream = false) {
+    stopWaveform();
+    const canvas = document.getElementById("mic-waveform");
+    if (!canvas || !stream) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      if (ownsStream) waveStream = stream;
+      waveCtx = new AudioCtx();
+      const source = waveCtx.createMediaStreamSource(stream);
+      waveAnalyser = waveCtx.createAnalyser();
+      waveAnalyser.fftSize = 64;
+      source.connect(waveAnalyser);
+      const data = new Uint8Array(waveAnalyser.frequencyBinCount);
+      const ctx = canvas.getContext("2d");
+      canvas.classList.add("active");
+      const reduced = prefersReducedMotion();
+
+      const draw = () => {
+        if (!waveAnalyser || !ctx) return;
+        waveAnalyser.getByteFrequencyData(data);
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        const bars = 24;
+        const gap = 3;
+        const barW = Math.max(2, (w - gap * (bars - 1)) / bars);
+        ctx.fillStyle = "#2F5BEA";
+        for (let i = 0; i < bars; i++) {
+          const v = data[i % data.length] / 255;
+          const barH = Math.max(4, Math.round(v * (h - 4)));
+          const x = i * (barW + gap);
+          const y = Math.round((h - barH) / 2);
+          ctx.fillRect(x, y, barW, barH);
+        }
+        if (!reduced) waveRaf = requestAnimationFrame(draw);
+      };
+      draw();
+      if (reduced) waveRaf = setTimeout(() => { if (waveAnalyser) draw(); }, 250);
+    } catch (_) {}
+  }
+
+  // Mic check required before starting a session (verifies live permission & audio track).
+  async function runMicCheck(onLevel) {
+    unlock();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return { ok: false, message: "Microphone API unavailable in this browser." };
+    }
+    let stream = null;
+    let ctx = null;
+    try {
+      setMicPermissionPending(true);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        stream.getTracks().forEach(t => t.stop());
+        return { ok: true, message: "Microphone ready!" };
+      }
+      ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      src.connect(analyser);
+      const buf = new Uint8Array(analyser.frequencyBinCount);
+
+      let peak = 0;
+      await new Promise(resolve => {
+        const started = Date.now();
+        const tick = () => {
+          analyser.getByteFrequencyData(buf);
+          let avg = 0;
+          for (let i = 0; i < buf.length; i++) avg += buf[i];
+          avg = avg / buf.length / 255;
+          if (avg > peak) peak = avg;
+          if (typeof onLevel === "function") onLevel(Math.min(1, avg * 2.8));
+          if (peak > 0.04 || Date.now() - started > 1600) resolve();
+          else setTimeout(tick, 60);
+        };
+        tick();
+      });
+
+      stream.getTracks().forEach(t => t.stop());
+      try { ctx.close(); } catch (_) {}
+      return {
+        ok: true,
+        heardSound: peak > 0.04,
+        message: peak > 0.04
+          ? "Mic check passed — voice detected clearly."
+          : "Mic permission granted and ready (speak a bit louder if needed)."
+      };
+    } catch (err) {
+      if (stream) stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      if (ctx) { try { ctx.close(); } catch (_) {} }
+      return {
+        ok: false,
+        message: err?.name === "NotAllowedError"
+          ? "Microphone permission denied. Allow mic access in browser settings and retry."
+          : "Could not access a working microphone. Check your device and retry."
+      };
+    } finally {
+      setMicPermissionPending(false);
+    }
+  }
 
   function refreshVoices() { if ("speechSynthesis" in window) cachedVoices = window.speechSynthesis.getVoices() || []; }
   if ("speechSynthesis" in window) { refreshVoices(); window.speechSynthesis.onvoiceschanged = refreshVoices; }
@@ -227,6 +352,7 @@
 
   function cancelMic() {
     setMicPermissionPending(false);
+    stopWaveform();
     if (isMediaRecording && mediaRecorder) {
       abortMediaUpload = true;
       try { mediaRecorder.stop(); } catch (_) {}
@@ -351,6 +477,7 @@
       const actualMime = mediaRecorder?.mimeType || mimeType || "audio/webm";
       const chunks = mediaChunks;
       mediaChunks = [];
+      stopWaveform();
       releaseMediaStream();
       isMediaRecording = false;
 
@@ -391,9 +518,11 @@
 
     isMediaRecording = true;
     setMicUi(true, "⏹ Stop & Transcribe");
+    startWaveform(mediaStream, false);
     try {
       mediaRecorder.start(250);
     } catch (_) {
+      stopWaveform();
       releaseMediaStream();
       isMediaRecording = false;
       setMicUi(false);
@@ -448,6 +577,11 @@
       setMicPermissionPending(false);
       isRecording = true;
       setMicUi(true, "⏹ Stop Mic");
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({ audio: true })
+          .then(s => { if (isRecording) startWaveform(s, true); else s.getTracks().forEach(t => t.stop()); })
+          .catch(() => {});
+      }
     };
 
     recognition.onresult = ev => {
@@ -489,6 +623,7 @@
 
     recognition.onend = () => {
       setMicPermissionPending(false);
+      stopWaveform();
       isRecording = false;
       if (!switchedToFallback) setMicUi(false);
     };
@@ -503,5 +638,5 @@
     }
   }
 
-  global.SpeechEngine = { PERSONAS, unlock, speak, stop, cancelMic, toggleMic, cleanForSpeech, isRequestingMicPermission };
+  global.SpeechEngine = { PERSONAS, unlock, speak, stop, cancelMic, toggleMic, cleanForSpeech, isRequestingMicPermission, runMicCheck, stopWaveform };
 })(window);

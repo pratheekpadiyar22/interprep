@@ -19,6 +19,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
   <script src="/js/api.js" defer></script>
+  <script src="/js/game.js" defer></script>
   <script src="/js/speech.js" defer></script>
   <script src="/js/screens.js" defer></script>
   <script src="/js/boardroom-ui.js" defer></script>
@@ -136,35 +137,43 @@
     </div>
   </div>
 
-  <!-- Clear-Glass Pre-Interview Instructions Modal -->
+  <!-- Pre-Interview Rules Popup (4 icons + mandatory mic check + relaxed practice mode) -->
   <div class="modal-backdrop" id="instructions-modal" onclick="handleBackdropClick(event, 'instructions-modal')">
     <div class="glass-modal" role="dialog" aria-modal="true" aria-labelledby="instructions-title" style="max-width:480px;">
       <button class="modal-close" onclick="closeInstructionsModal()" aria-label="Close instructions">✕</button>
-      <div class="badge badge-gold modal-badge">Interview Rules</div>
-      <h2 id="instructions-title" class="modal-title">Before You Enter</h2>
-      <p class="modal-sub" id="instructions-meta">Review these rules before fullscreen mode begins.</p>
+      <div class="badge badge-gold modal-badge">Before You Start</div>
+      <h2 id="instructions-title" class="modal-title">Interview Rules</h2>
+      <p class="modal-sub" id="instructions-meta">Review the rules and pass the quick mic check to begin.</p>
 
-      <div style="display:grid;gap:9px;margin:14px 0 18px;font-size:0.84rem;line-height:1.45;color:var(--text-muted);">
-        <div class="criterion-row" style="margin:0;padding:10px 12px;">
-          <strong style="color:var(--text);">1. Fullscreen Lock</strong> — First exit shows a warning to return. Exiting fullscreen a <strong>second time</strong> immediately ends and auto-submits the entire interview.
-        </div>
-        <div class="criterion-row" style="margin:0;padding:10px 12px;">
-          <strong style="color:var(--text);">2. Stay in This Tab</strong> — Switching tabs, minimizing, or clicking another window auto-submits immediately.
-        </div>
-        <div class="criterion-row" style="margin:0;padding:10px 12px;">
-          <strong style="color:var(--text);">3. Voice-Only Answers</strong> — Typing and pasting are disabled. Tap <strong>🎤 Speak</strong> to record your answer, and keep your mic ready.
-        </div>
-        <div class="criterion-row" style="margin:0;padding:10px 12px;">
-          <strong style="color:var(--text);">4. Smart Countdown Timer</strong> — Starts after the interviewer finishes reading aloud. At <code>00:00</code>, your answer submits automatically.
-        </div>
-        <div class="criterion-row" style="margin:0;padding:10px 12px;">
-          <strong style="color:var(--text);">5. Scoring &amp; Follow-Ups</strong> — <strong>70/100</strong> defeats the boss (up to 2 follow-ups, best score counts). Technical core errors cap at <strong>50</strong> until corrected.
-        </div>
+      <div class="rules-icon-grid">
+        <div class="rule-tile"><span class="rule-icon" aria-hidden="true">⛶</span><span class="rule-text">Stay fullscreen</span></div>
+        <div class="rule-tile"><span class="rule-icon" aria-hidden="true">🗂</span><span class="rule-text">Stay in tab</span></div>
+        <div class="rule-tile"><span class="rule-icon" aria-hidden="true">🎤</span><span class="rule-text">Voice only</span></div>
+        <div class="rule-tile"><span class="rule-icon" aria-hidden="true">⏱</span><span class="rule-text">Beat the timer</span></div>
       </div>
 
-      <div style="display:flex;gap:10px;">
+      <div class="mic-check-card" id="mic-check-card">
+        <div class="mic-check-row">
+          <div>
+            <div class="mic-check-title">Microphone Check</div>
+            <div class="mic-check-status" id="mic-check-status">Required before starting your session</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-warm" id="btn-mic-check" onclick="runPreInterviewMicCheck()">Test Mic</button>
+        </div>
+        <div class="mic-level-track"><div class="mic-level-fill" id="mic-level-fill"></div></div>
+      </div>
+
+      <label class="practice-toggle" for="practice-mode-toggle">
+        <input type="checkbox" id="practice-mode-toggle" />
+        <span>
+          <strong>Relaxed practice mode</strong>
+          <small>No auto-submit on timer, tab switch, or fullscreen exit</small>
+        </span>
+      </label>
+
+      <div style="display:flex;gap:8px;margin-top:16px;">
         <button type="button" class="btn" style="flex:0 0 auto;" onclick="closeInstructionsModal()">Cancel</button>
-        <button type="button" class="btn btn-gold" style="flex:1;" id="btn-confirm-start" onclick="confirmStartInterview()">I Understand — Start →</button>
+        <button type="button" class="btn btn-gold" style="flex:1;" id="btn-confirm-start" disabled onclick="confirmStartInterview()">Start Interview →</button>
       </div>
     </div>
   </div>
@@ -258,7 +267,7 @@
       <div class="solid-card config-bar">
         <div class="form-group no-margin">
           <label class="form-label" for="round-select">Session Mode / Round</label>
-          <select class="form-select" id="round-select">
+          <select class="form-select" id="round-select" onchange="Screens.renderTracks(AppState.tracks, AppState.selectedSubTrack, AppState.attempts)">
             <option value="Full">Full Session (HR → Technical → Case)</option>
             <option value="HR">HR Round Only</option>
             <option value="Technical">Technical Round Only</option>
@@ -267,30 +276,42 @@
         </div>
         <div class="form-group no-margin">
           <label class="form-label" for="difficulty-select">Boss Difficulty</label>
-          <select class="form-select" id="difficulty-select">
+          <select class="form-select" id="difficulty-select" onchange="Screens.renderTracks(AppState.tracks, AppState.selectedSubTrack, AppState.attempts)">
             <option value="Standard">Standard (Analyst / Campus)</option>
             <option value="Tough">Tough (Shortlist Round)</option>
             <option value="Stress">Stress (Partner / VP Grill)</option>
           </select>
         </div>
-        <button class="btn btn-gold" onclick="startInterviewSession()">Begin Boss Fight →</button>
+        <button class="btn btn-gold" onclick="startInterviewSession()">Begin Interview →</button>
+      </div>
+
+      <div class="solid-card" style="margin-top:16px;">
+        <h3 class="card-heading">Boss Map</h3>
+        <div id="tracks-boss-map"></div>
       </div>
     </section>
 
-    <!-- 3. BOARDROOM -->
+    <!-- 3. INTERVIEW SCREEN (focused: interviewer, question, timer, health bar, large mic + waveform & transcript) -->
     <section class="page-view" id="view-boardroom">
       <div class="battle-topbar" id="battle-topbar">
         <div class="battle-meta-group">
-          <span class="badge badge-gold" id="battle-meta-label">Investment Banking · HR</span>
-          <span class="battle-boss-name" id="battle-boss-name">HR Round</span>
+          <img id="battle-boss-portrait" class="battle-portrait-sm" src="" alt="" style="display:none;" />
+          <div>
+            <div class="battle-boss-name" id="battle-boss-name">HR Round</div>
+            <div class="battle-meta-sub" id="battle-meta-label">Investment Banking · HR</div>
+          </div>
+          <span class="badge" id="practice-badge" style="display:none;">Practice</span>
         </div>
-        <div class="battle-utility-btns">
-          <button class="btn btn-sm" id="btn-mute-voice" onclick="toggleMuteVoice()">🔊 Voice On</button>
-          <button class="btn btn-sm" onclick="toggle2DMode()">2D / 3D</button>
+        <div class="session-menu-wrap">
+          <button type="button" class="btn btn-sm menu-trigger" id="btn-session-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Session menu" onclick="toggleSessionMenu()">⋮</button>
+          <div class="session-menu" id="session-menu" role="menu">
+            <button type="button" role="menuitem" onclick="closeSessionMenu();reportCurrentQuestion()">⚑ Report question</button>
+            <button type="button" role="menuitem" class="danger" onclick="closeSessionMenu();exitInterviewToTracks()">End session</button>
+          </div>
         </div>
       </div>
 
-      <!-- Separate Translucent Animated Health Bar & Timer Widgets -->
+      <!-- Separate Animated Health Bar & Countdown Ring Timer -->
       <div class="boss-hud-strip" id="boss-hud-strip" style="display:none;">
         <div class="boss-health-hud" id="boss-health-hud" aria-label="Interviewer health">
           <span class="hp-heart" aria-hidden="true">♥</span>
@@ -304,6 +325,7 @@
               <div class="hp-fill" id="boss-hp-fill" style="width:100%;"></div>
             </div>
           </div>
+          <span class="boss-dmg-popup" id="boss-dmg-popup" aria-live="polite"></span>
         </div>
 
         <div class="boss-timer-hud reading" id="boss-timer-hud" aria-label="Question countdown timer">
@@ -321,27 +343,26 @@
         </div>
       </div>
 
+      <div id="reaction-banner" class="reaction-banner" role="status" aria-live="polite" style="display:none;"></div>
+
       <div id="boardroom-idle-notice" class="solid-card idle-notice">
-        <h3 class="card-heading">No Active Boss Battle</h3>
-        <p class="idle-copy">Select a track and launch a session to face the 3D panel.</p>
+        <h3 class="card-heading">No Active Session</h3>
+        <p class="idle-copy">Select a track and opponent to begin your interview.</p>
         <button class="btn btn-gold" onclick="navigateTo('tracks')">Choose a Track</button>
       </div>
 
       <div class="battle-bottom" id="boardroom-active-hud">
         <div class="answer-box" id="answer-box">
-          <label class="form-label answer-label" for="answer-input">
-            <span>Your Spoken Answer (Voice-Only Mode — tap Speak to record)</span>
+          <div class="mic-stage">
+            <button type="button" class="btn btn-gold mic-btn mic-hero-btn" id="btn-mic" onclick="toggleSpeechRecognition()">🎤 Speak</button>
+            <canvas id="mic-waveform" class="mic-waveform" width="260" height="44" aria-hidden="true"></canvas>
+            <button type="button" class="btn btn-gold mic-submit-btn" id="btn-submit-answer" onclick="submitBattleAnswer()">Submit</button>
+          </div>
+          <label class="form-label answer-label" for="answer-input" style="margin-top:8px;">
+            <span>Live Transcript</span>
             <span id="deliberation-status" class="deliberation-status"></span>
           </label>
-          <textarea class="form-textarea" id="answer-input" rows="2" maxlength="3000" readonly placeholder="Tap 🎤 Speak to answer by voice — typing is disabled during the interview..."></textarea>
-          <div class="answer-controls">
-            <div class="battle-utility-btns">
-              <button class="btn btn-sm mic-btn" id="btn-mic" onclick="toggleSpeechRecognition()">🎤 Speak</button>
-              <button class="btn btn-sm" onclick="clearSpokenAnswer()">↺ Clear</button>
-              <button class="btn btn-sm" onclick="replayQuestionAudio()">↻ Replay Voice</button>
-            </div>
-            <button class="btn btn-gold" id="btn-submit-answer" onclick="submitBattleAnswer()">Submit to Panel</button>
-          </div>
+          <textarea class="form-textarea" id="answer-input" rows="2" maxlength="3000" readonly placeholder="Tap Speak above to answer by voice..."></textarea>
         </div>
       </div>
     </section>
@@ -361,30 +382,43 @@
         <button class="btn btn-gold" onclick="navigateTo('tracks')">Go to Tracks</button>
       </div>
 
-      <div class="feedback-grid" id="feedback-content" style="display:none;">
-        <div class="solid-card">
-          <div class="score-header">
+      <div class="feedback-stack" id="feedback-content" style="display:none;">
+        <div class="solid-card results-hero" id="fb-hero-card">
+          <div class="results-hero-top">
             <div>
-              <div class="score-caption">Weighted Boss Score</div>
-              <div class="score-big" id="fb-total-score">0 / 100</div>
+              <div class="score-caption" id="fb-boss-meta">Interview Result</div>
+              <div class="results-score-row">
+                <span class="score-big-hero" id="fb-total-score">0</span>
+                <span class="score-denom">/ 100</span>
+              </div>
             </div>
-            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
               <span class="badge" id="fb-outcome-badge">Outcome</span>
-              <span class="badge" id="fb-evaluator-badge" style="display:none;font-size:0.68rem;">Evaluator</span>
+              <span class="badge" id="fb-evaluator-badge" style="display:none;font-size:0.7rem;">Evaluator</span>
             </div>
           </div>
           <div id="fb-cap-notice" class="cap-notice"></div>
-          <div id="fb-criteria-list"></div>
         </div>
 
-        <div class="feedback-side-col">
+        <div class="solid-card">
+          <h3 class="card-heading">Top 2 Things to Fix</h3>
+          <div id="fb-top-fixes" class="fixes-grid"></div>
+        </div>
+
+        <div class="feedback-grid" style="margin-bottom:0;">
           <div class="solid-card">
-            <h3 class="card-heading">Missed Points</h3>
-            <ul id="fb-missed-list" class="missed-list"></ul>
+            <h3 class="card-heading">Full Rubric</h3>
+            <div id="fb-criteria-list"></div>
           </div>
-          <div class="solid-card">
-            <h3 class="card-heading">Unlocked Model Answer</h3>
-            <p id="fb-model-answer" class="model-answer-copy"></p>
+          <div class="feedback-side-col">
+            <div class="solid-card">
+              <h3 class="card-heading">Missed Points</h3>
+              <ul id="fb-missed-list" class="missed-list"></ul>
+            </div>
+            <div class="solid-card">
+              <h3 class="card-heading">Unlocked Model Answer</h3>
+              <p id="fb-model-answer" class="model-answer-copy"></p>
+            </div>
           </div>
         </div>
       </div>
@@ -423,6 +457,34 @@
             <div class="stat-val" id="rep-weakest">—</div>
             <div class="stat-label">Priority Weak Area</div>
           </div>
+        </div>
+
+        <div class="solid-card" style="margin-bottom:16px;">
+          <div class="chart-header">
+            <h3 class="card-heading" style="margin:0;">Score Progress</h3>
+            <div class="chart-filters">
+              <select class="form-select chart-select" id="chart-filter-track" aria-label="Filter by track" onchange="Screens.renderProgressChart()">
+                <option value="All">All Tracks</option>
+              </select>
+              <select class="form-select chart-select" id="chart-filter-round" aria-label="Filter by round" onchange="Screens.renderProgressChart()">
+                <option value="All">All Rounds</option>
+                <option value="HR">HR</option>
+                <option value="Technical">Technical</option>
+                <option value="Case">Case</option>
+              </select>
+            </div>
+          </div>
+          <div id="rep-progress-chart"></div>
+        </div>
+
+        <div class="solid-card" style="margin-bottom:16px;">
+          <h3 class="card-heading">Badges</h3>
+          <div id="rep-badges" class="achievements-grid"></div>
+        </div>
+
+        <div class="solid-card" style="margin-bottom:16px;">
+          <h3 class="card-heading">Boss Map</h3>
+          <div id="rep-boss-map"></div>
         </div>
 
         <div class="feedback-grid">

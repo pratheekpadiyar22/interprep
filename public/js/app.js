@@ -504,9 +504,13 @@ function renderAuthNav() {
 
 async function loadTracksFromServer() {
   try {
-    const data = await API.getTracks();
-    state.tracks = data.tracks || [];
-    Screens.renderTracks(state.tracks, state.selectedSubTrack);
+    const [tracksRes, reportRes] = await Promise.all([
+      API.getTracks(),
+      state.user ? API.getReport().catch(() => null) : Promise.resolve(null)
+    ]);
+    state.tracks = tracksRes.tracks || [];
+    if (reportRes?.attempts) state.attempts = reportRes.attempts;
+    Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
   } catch (err) {
     showToast(err.message);
   }
@@ -515,22 +519,88 @@ async function loadTracksFromServer() {
 function selectSubTrack(name) {
   state.selectedSubTrack = name;
   document.getElementById("selected-track-pill").textContent = `Selected: ${name}`;
-  Screens.renderTracks(state.tracks, state.selectedSubTrack);
+  Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
 }
 
 let pendingRematchQuestionId = null;
+let micCheckPassed = false;
+
+function isPracticeMode() {
+  return Boolean(state.session?.practiceMode);
+}
+
+function toggleSessionMenu() {
+  const menu = document.getElementById("session-menu");
+  const btn = document.getElementById("btn-session-menu");
+  if (!menu) return;
+  const open = !menu.classList.contains("open");
+  menu.classList.toggle("open", open);
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+}
+
+function closeSessionMenu() {
+  const menu = document.getElementById("session-menu");
+  const btn = document.getElementById("btn-session-menu");
+  if (menu) menu.classList.remove("open");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function downloadLatestResultCard() {
+  Screens.downloadLatestResultCard();
+}
 
 function openInstructionsModal(rematchQuestionId = null) {
   pendingRematchQuestionId = rematchQuestionId;
+  micCheckPassed = false;
+  const startBtn = document.getElementById("btn-confirm-start");
+  if (startBtn) startBtn.disabled = true;
+  const statusEl = document.getElementById("mic-check-status");
+  if (statusEl) statusEl.textContent = "Required before starting your session";
+  const card = document.getElementById("mic-check-card");
+  if (card) card.classList.remove("passed", "failed");
+  const fill = document.getElementById("mic-level-fill");
+  if (fill) fill.style.width = "0%";
   const roundMode = rematchQuestionId ? "Rematch" : (document.getElementById("round-select")?.value || "Full");
   const diff = document.getElementById("difficulty-select")?.value || "Standard";
   const meta = document.getElementById("instructions-meta");
   if (meta) {
     meta.textContent = rematchQuestionId
-      ? `Scheduled Rematch · Check your mic before entering fullscreen.`
+      ? "Scheduled Rematch · Pass the mic check to begin."
       : `${state.selectedSubTrack} · ${roundMode === "Full" ? "Full Session (HR → Technical → Case)" : roundMode + " Round"} · ${diff}`;
   }
   document.getElementById("instructions-modal")?.classList.add("open");
+}
+
+async function runPreInterviewMicCheck() {
+  const btn = document.getElementById("btn-mic-check");
+  const statusEl = document.getElementById("mic-check-status");
+  const card = document.getElementById("mic-check-card");
+  const fill = document.getElementById("mic-level-fill");
+  const startBtn = document.getElementById("btn-confirm-start");
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
+  if (statusEl) statusEl.textContent = "Listening briefly — say hello...";
+  if (card) card.classList.remove("passed", "failed");
+  try {
+    const res = await SpeechEngine.runMicCheck(level => {
+      if (fill) fill.style.width = `${Math.round(level * 100)}%`;
+    });
+    if (res.ok) {
+      micCheckPassed = true;
+      if (card) card.classList.add("passed");
+      if (statusEl) statusEl.textContent = `✓ ${res.message}`;
+      if (startBtn) startBtn.disabled = false;
+      if (fill) fill.style.width = "100%";
+      if (btn) btn.textContent = "Retest";
+    } else {
+      micCheckPassed = false;
+      if (card) card.classList.add("failed");
+      if (statusEl) statusEl.textContent = res.message;
+      if (startBtn) startBtn.disabled = true;
+      if (btn) btn.textContent = "Retry";
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function closeInstructionsModal() {
@@ -544,18 +614,26 @@ function startInterviewSession(rematchQuestionId = null) {
 }
 
 async function confirmStartInterview() {
+  if (!micCheckPassed) {
+    showToast("Please pass the microphone check before starting.");
+    return;
+  }
   const rematchQuestionId = pendingRematchQuestionId;
+  const practiceMode = Boolean(document.getElementById("practice-mode-toggle")?.checked);
   closeInstructionsModal();
   fullscreenExitCount = 0;
   pausedRemainingSeconds = null;
   SpeechEngine.unlock();
-  enterInterviewFullscreen();
+  if (!practiceMode) {
+    enterInterviewFullscreen();
+  }
   try {
     const data = await API.createSession({
       subTrack: state.selectedSubTrack,
       roundMode: document.getElementById("round-select").value,
       difficulty: document.getElementById("difficulty-select").value,
-      rematchQuestionId
+      rematchQuestionId,
+      practiceMode
     });
     state.session = data.session;
     state.interviewActive = true;
@@ -593,10 +671,13 @@ function startQuestionCountdown(remainingStartSeconds, label, totalAllowedSecond
       BoardroomUI.updateTimerWidget({ remainingSec: 0, allowedSec, label, mode: "expired" });
       clearInterval(timerInterval);
       timerInterval = null;
-      // Stage 4: automatically submit whatever is typed when countdown reaches zero.
       if (state.interviewActive && state.session) {
-        showToast("Time's up — submitting your answer.");
-        submitBattleAnswer(true);
+        if (isPracticeMode()) {
+          showToast("Timer ended — relaxed practice mode keeps your session open.");
+        } else {
+          showToast("Time's up — submitting your answer.");
+          submitBattleAnswer(true);
+        }
       }
       return;
     }
@@ -612,13 +693,23 @@ function loadCurrentBoss() {
   const s = state.session;
   const q = s.queue[s.index];
   const p = SpeechEngine.PERSONAS[q.persona];
+  const metaP = window.InterPrepGame?.getInterviewer(q.persona);
   const allowedSec = Number(s.activeTimeAllowedSeconds) || 120;
   const timerLabel = s.activeTimerLabel || q.difficulty || "Medium";
   const followUpsLeft = Math.max(0, 2 - s.followUpCount);
   const cleanPrompt = stripPromptNoise(s.activePromptText);
 
   document.getElementById("battle-meta-label").textContent = `${s.subTrack} · ${q.round} · ${q.difficulty || "Medium"}`;
-  document.getElementById("battle-boss-name").textContent = s.isFollowUp ? `Follow-Up · ${timerLabel}` : `${q.round} Round`;
+  document.getElementById("battle-boss-name").textContent = s.isFollowUp ? `Follow-Up · ${p.name}` : p.name;
+  const portraitEl = document.getElementById("battle-boss-portrait");
+  if (portraitEl && metaP?.portrait) {
+    portraitEl.src = metaP.portrait;
+    portraitEl.alt = metaP.name;
+    portraitEl.style.borderColor = metaP.accent;
+    portraitEl.style.display = "block";
+  }
+  const pracBadge = document.getElementById("practice-badge");
+  if (pracBadge) pracBadge.style.display = s.practiceMode ? "inline-flex" : "none";
   document.getElementById("cloud-speaker-pill").textContent = `${p.role} · ${p.name}`;
   document.getElementById("active-question-text").textContent = cleanPrompt;
   document.getElementById("answer-input").value = "";
@@ -630,7 +721,13 @@ function loadCurrentBoss() {
   const hudStrip = document.getElementById("boss-hud-strip");
   if (hudStrip) hudStrip.style.display = "flex";
 
-  BoardroomUI.updateHealthBar(s.bestScore >= 0 ? Math.max(0, 100 - s.bestScore) : 100, s.bestScore >= 70);
+  if (!s.isFollowUp) {
+    BoardroomUI.showReactionLine(null, "", 0);
+  }
+  const hpState = window.InterPrepGame
+    ? window.InterPrepGame.computeBossHealth(s.bestScore)
+    : { hp: s.bestScore >= 0 ? Math.max(0, 100 - s.bestScore) : 100, defeated: s.bestScore >= 70 };
+  BoardroomUI.updateHealthBar(hpState.hp, hpState.defeated, false);
   Boardroom3D.focusBoardroom(q.persona);
   BoardroomUI.syncPanelPostureUI(q.persona, "idle");
 
@@ -704,7 +801,7 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
   SpeechEngine.stop(true);
   isSubmittingAnswer = true;
   btn.disabled = true;
-  btn.textContent = "Submit to Panel";
+  btn.textContent = "Submit";
   status.textContent = endEntireInterview
     ? "Fullscreen exited — auto-submitting entire interview..."
     : isTabSwitch
@@ -721,13 +818,20 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
     const reaction = data.lastScore >= 70 ? "strong" : "weak";
     Boardroom3D.setPanelReaction(activeKey, reaction);
     BoardroomUI.syncPanelPostureUI(activeKey, reaction);
-    BoardroomUI.updateHealthBar(Math.max(0, 100 - data.bestScore), data.bestScore >= 70);
+    const nextHp = window.InterPrepGame
+      ? window.InterPrepGame.computeBossHealth(data.bestScore)
+      : { hp: Math.max(0, 100 - data.bestScore), defeated: data.bestScore >= 70 };
+    BoardroomUI.updateHealthBar(nextHp.hp, nextHp.defeated, true);
+    if (window.InterPrepGame) {
+      const line = window.InterPrepGame.getReactiveLine(activeKey, data.lastScore);
+      BoardroomUI.showReactionLine(activeKey, line, data.lastScore);
+    }
 
-    const reactionPause = Boardroom3D.prefersReducedMotion() ? 250 : 1100;
+    const reactionPause = Boardroom3D.prefersReducedMotion() ? 250 : 1200;
     setTimeout(() => {
       isSubmittingAnswer = false;
       btn.disabled = false;
-      btn.textContent = "Submit to Panel";
+      btn.textContent = "Submit";
       status.textContent = "";
       if (data.outcome === "followup" && !endEntireInterview) {
         showToast(
@@ -769,7 +873,7 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
 
 async function advanceToNextBoss() {
   SpeechEngine.unlock();
-  enterInterviewFullscreen();
+  if (!isPracticeMode()) enterInterviewFullscreen();
   if (!state.session) return;
   try {
     const data = await API.nextBoss(state.session.id);
@@ -802,7 +906,8 @@ function toggleMuteVoice() {
   SpeechEngine.unlock();
   state.isMuted = !state.isMuted;
   if (state.isMuted) SpeechEngine.stop();
-  document.getElementById("btn-mute-voice").textContent = state.isMuted ? "🔇 Muted" : "🔊 Voice On";
+  const btn = document.getElementById("btn-mute-voice");
+  if (btn) btn.textContent = state.isMuted ? "🔇 Muted" : "🔊 Voice On";
 }
 
 function toggleSpeechRecognition() {
@@ -830,7 +935,7 @@ async function loadReportScreen() {
     const data = await API.getReport();
     state.attempts = data.attempts || [];
     state.rematches = data.rematches || [];
-    Screens.renderReport(data);
+    Screens.renderReport(data, state.tracks);
   } catch (err) {
     if (err.status === 401 || err.requiresAuth) {
       Screens.renderReportAuthRequired();
@@ -930,7 +1035,7 @@ window.addEventListener("scroll", updateHomeAlleyScroll, { passive: true });
 window.addEventListener("resize", () => { Boardroom3D.handleResize(); updateFocusPointer(); updateHomeAlleyScroll(); });
 /* ================= ANTI-CHEAT: FULLSCREEN LOCK, TAB-SWITCH, FOCUS-LOSS, VOICE-ONLY & NON-COPYABLE QUESTIONS ================= */
 function handleFullscreenExitEvent() {
-  if (!isFullscreenSupported()) return;
+  if (!isFullscreenSupported() || isPracticeMode()) return;
   if (!getFullscreenElement() && enteredFullscreenForInterview) {
     enteredFullscreenForInterview = false;
     if (blurGraceTimer) { clearTimeout(blurGraceTimer); blurGraceTimer = null; }
@@ -977,8 +1082,8 @@ function isFsWarningOpen() {
 
 document.addEventListener("visibilitychange", () => {
   if (blurGraceTimer) { clearTimeout(blurGraceTimer); blurGraceTimer = null; }
-  // Suppress false auto-submit while the OS mic permission dialog is open or warning modal is active.
-  if (SpeechEngine.isRequestingMicPermission() || isFsWarningOpen()) return;
+  // Suppress false auto-submit while the OS mic permission dialog is open, warning modal is active, or in relaxed practice mode.
+  if (isPracticeMode() || SpeechEngine.isRequestingMicPermission() || isFsWarningOpen()) return;
   if (document.hidden && state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer) {
     questionIntegrity.focusLossCount += 1;
     showToast("Tab switch detected — auto-submitting your answer.");
@@ -990,11 +1095,11 @@ document.addEventListener("visibilitychange", () => {
 // Uses a 2s grace timer so brief browser prompts don't false-trigger.
 window.addEventListener("blur", () => {
   if (!(state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer)) return;
-  if (SpeechEngine.isRequestingMicPermission() || isFsWarningOpen()) return;
+  if (isPracticeMode() || SpeechEngine.isRequestingMicPermission() || isFsWarningOpen()) return;
   if (blurGraceTimer) clearTimeout(blurGraceTimer);
   blurGraceTimer = setTimeout(() => {
     blurGraceTimer = null;
-    if (SpeechEngine.isRequestingMicPermission() || isFsWarningOpen()) return;
+    if (isPracticeMode() || SpeechEngine.isRequestingMicPermission() || isFsWarningOpen()) return;
     if (!document.hasFocus() && state.currentPage === "boardroom" && state.interviewActive && state.session && !isSubmittingAnswer) {
       questionIntegrity.focusLossCount += 1;
       showToast("Window lost focus — auto-submitting your answer.");
@@ -1045,6 +1150,10 @@ document.addEventListener("keydown", e => {
   }
 });
 
+document.addEventListener("click", e => {
+  if (!e.target.closest?.(".session-menu-wrap")) closeSessionMenu();
+});
+
 window.addEventListener("DOMContentLoaded", async () => {
   Boardroom3D.init(toggle2DMode);
   updateFocusPointer();
@@ -1053,7 +1162,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     const [config, me, tracks] = await Promise.all([API.getConfig(), API.me(), API.getTracks()]);
     initFirebaseClient(config);
     state.tracks = tracks.tracks || [];
-    Screens.renderTracks(state.tracks, state.selectedSubTrack);
+    if (me.user) {
+      const rep = await API.getReport().catch(() => null);
+      if (rep?.attempts) state.attempts = rep.attempts;
+    }
+    Screens.renderTracks(state.tracks, state.selectedSubTrack, state.attempts);
     applyAuthenticatedUser(me.user || null);
     // Complete Android / mobile Google Sign-In redirect flow if returning from OAuth.
     if (firebaseAuthReady && window.firebase) {

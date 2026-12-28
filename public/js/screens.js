@@ -276,13 +276,13 @@
     document.getElementById("fb-model-answer").textContent = res.questionObj?.modelAnswer || "";
 
     const shareBtn = `<button class="btn" onclick="downloadLatestResultCard()">↓ Share Card</button>`;
+    const rematchQid = res.questionObj?.id;
+    const rematchBtn = !defeated && rematchQid
+      ? `<button class="btn btn-gold" onclick="startInterviewSession('${escJsArg(rematchQid)}')">Rematch?</button>`
+      : "";
     document.getElementById("feedback-actions").innerHTML = session && session.index + 1 < session.queue.length
-      ? `${shareBtn}<button class="btn" onclick="navigateTo('report')">View Report</button><button class="btn btn-gold" onclick="advanceToNextBoss()">Next Boss: ${esc(session.queue[session.index + 1].round)} →</button>`
-      : `${shareBtn}<button class="btn" onclick="navigateTo('tracks')">New Track</button><button class="btn btn-gold" onclick="navigateTo('report')">Open Full Report →</button>`;
-
-    if (defeated && game && typeof game.playVictoryConfetti === "function" && session) {
-      game.playVictoryConfetti();
-    }
+      ? `${shareBtn}${rematchBtn}<button class="btn" onclick="navigateTo('report')">View Report</button><button class="btn ${defeated ? "btn-gold" : ""}" onclick="advanceToNextBoss()">Next Boss: ${esc(session.queue[session.index + 1].round)} →</button>`
+      : `${shareBtn}${rematchBtn}<button class="btn" onclick="navigateTo('tracks')">New Track</button><button class="btn ${defeated ? "btn-gold" : ""}" onclick="navigateTo('report')">Trophy Room →</button>`;
   }
 
   function downloadLatestResultCard() {
@@ -344,23 +344,29 @@
       ? `M ${pts[0].x.toFixed(1)} ${(padT + innerH).toFixed(1)} L ${pts.map(p => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L ")} L ${pts[pts.length - 1].x.toFixed(1)} ${(padT + innerH).toFixed(1)} Z`
       : "";
 
+    const isTrophy = typeof document !== "undefined" && document.body?.classList?.contains("trophy-mode");
+    const lineColor = isTrophy ? "#C8921E" : "#2F5BEA";
+    const fillColor = isTrophy ? "rgba(229,181,59,0.20)" : "rgba(47,91,234,0.09)";
+    const axisColor = isTrophy ? "#1B2A4A" : "#5B6475";
+    const gridColor = isTrophy ? "#EFE3C2" : "#E2E8F0";
+
     container.innerHTML = `
       <svg class="progress-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Score progress chart">
         ${[0, 25, 50, 75, 100].map(val => {
           const y = padT + (1 - val / 100) * innerH;
-          return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#E2E8F0" stroke-width="1"/>
-                  <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#5B6475">${val}</text>`;
+          return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="${gridColor}" stroke-width="1"/>
+                  <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="${axisColor}">${val}</text>`;
         }).join("")}
         <line x1="${padL}" y1="${passY}" x2="${w - padR}" y2="${passY}" stroke="#15803D" stroke-width="1.5" stroke-dasharray="5,4"/>
         <text x="${w - padR}" y="${passY - 5}" text-anchor="end" font-size="10.5" font-weight="600" fill="#15803D">Pass 70</text>
-        ${areaPath ? `<path d="${areaPath}" fill="rgba(47,91,234,0.09)"/>` : ""}
-        ${pts.length > 1 ? `<polyline points="${poly}" fill="none" stroke="#2F5BEA" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+        ${areaPath ? `<path d="${areaPath}" fill="${fillColor}"/>` : ""}
+        ${pts.length > 1 ? `<polyline points="${poly}" fill="none" stroke="${lineColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
         ${pts.map(p => `
           <g>
-            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="5" fill="${p.score >= 70 ? "#15803D" : "#2F5BEA"}" stroke="#FFFFFF" stroke-width="2">
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="5" fill="${p.score >= 70 ? "#15803D" : lineColor}" stroke="#FFFFFF" stroke-width="2">
               <title>Attempt ${esc(p.label)}: ${esc(p.score)}/100 (${esc(p.sub)} · ${esc(p.round)})</title>
             </circle>
-            <text x="${p.x.toFixed(1)}" y="${h - 10}" text-anchor="middle" font-size="10.5" fill="#5B6475">#${esc(p.label)}</text>
+            <text x="${p.x.toFixed(1)}" y="${h - 10}" text-anchor="middle" font-size="10.5" fill="${axisColor}">#${esc(p.label)}</text>
           </g>
         `).join("")}
       </svg>`;

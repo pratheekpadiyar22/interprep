@@ -297,20 +297,31 @@
     ctx.fill();
     ctx.stroke();
 
-    // Brand header
-    ctx.fillStyle = "#2F5BEA";
-    ctx.beginPath();
-    ctx.arc(pad + 56, pad + 60, 26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = "700 22px Inter, Arial, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("IP", pad + 56, pad + 68);
+    // Brand header: crisp 8x8 pixel flame + Pixelify Sans InterPrep wordmark
+    const flameGrid = [
+      [3,0,"#E01E26"],[2,1,"#E01E26"],[3,1,"#E01E26"],
+      [2,2,"#E01E26"],[3,2,"#E01E26"],[4,2,"#E01E26"],[6,2,"#E01E26"],
+      [1,3,"#E01E26"],[2,3,"#E01E26"],[3,3,"#E01E26"],[4,3,"#E01E26"],[5,3,"#E01E26"],[6,3,"#E01E26"],
+      [0,4,"#E01E26"],[1,4,"#E01E26"],[2,4,"#E01E26"],[3,4,"#FF8A00"],[4,4,"#FF8A00"],[5,4,"#E01E26"],[6,4,"#E01E26"],[7,4,"#E01E26"],
+      [0,5,"#E01E26"],[1,5,"#E01E26"],[2,5,"#FF8A00"],[3,5,"#FFD84D"],[4,5,"#FFD84D"],[5,5,"#FF8A00"],[6,5,"#E01E26"],[7,5,"#E01E26"],
+      [0,6,"#E01E26"],[1,6,"#E01E26"],[2,6,"#FF8A00"],[3,6,"#FFD84D"],[4,6,"#FFD84D"],[5,6,"#FF8A00"],[6,6,"#E01E26"],[7,6,"#E01E26"],
+      [1,7,"#E01E26"],[2,7,"#E01E26"],[3,7,"#FF8A00"],[4,7,"#FF8A00"],[5,7,"#E01E26"],[6,7,"#E01E26"]
+    ];
+    const fx = pad + 32;
+    const fy = pad + 34;
+    const ps = 6;
+    flameGrid.forEach(([px, py, col]) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(fx + px * ps, fy + py * ps, ps, ps);
+    });
 
     ctx.textAlign = "left";
+    ctx.font = "700 42px 'Pixelify Sans', monospace";
     ctx.fillStyle = "#172033";
-    ctx.font = "700 26px Inter, Arial, sans-serif";
-    ctx.fillText("InterPrep", pad + 98, pad + 69);
+    ctx.fillText("Inter", fx + 62, fy + 40);
+    const interW = ctx.measureText("Inter").width;
+    ctx.fillStyle = "#E01E26";
+    ctx.fillText("Prep", fx + 62 + interW, fy + 40);
 
     // Status pill
     const statusText = defeated ? "BOSS DEFEATED" : "REMATCH";

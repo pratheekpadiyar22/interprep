@@ -18,6 +18,26 @@
     return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
 
+  function drawIdleWaveform(canvas) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const bars = 13;
+    const pattern = [0.22, 0.34, 0.56, 0.78, 0.42, 0.68, 0.92, 0.64, 0.44, 0.74, 0.52, 0.30, 0.22];
+    const gap = w / (bars + 1);
+    const barW = Math.max(4, gap * 0.44);
+    ctx.fillStyle = "#B3202A";
+    for (let i = 0; i < bars; i++) {
+      const bh = Math.max(6, pattern[i] * (h * 0.66));
+      const x = gap * (i + 1) - barW / 2;
+      const y = (h - bh) / 2;
+      ctx.fillRect(Math.round(x), Math.round(y), Math.round(barW), Math.round(bh));
+    }
+  }
+
   function stopWaveform() {
     if (waveRaf) { cancelAnimationFrame(waveRaf); waveRaf = null; }
     if (waveCtx) { try { waveCtx.close(); } catch (_) {} waveCtx = null; }
@@ -29,8 +49,7 @@
     const canvas = document.getElementById("mic-waveform");
     if (canvas) {
       canvas.classList.remove("active");
-      const ctx = canvas.getContext("2d");
-      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawIdleWaveform(canvas);
     }
   }
 
@@ -58,16 +77,22 @@
         const w = canvas.width;
         const h = canvas.height;
         ctx.clearRect(0, 0, w, h);
-        const bars = 24;
-        const gap = 3;
-        const barW = Math.max(2, (w - gap * (bars - 1)) / bars);
-        ctx.fillStyle = "#2F5BEA";
+
+        // Crisp symmetric horizontal vertical-bar waveform matching the arena reference
+        const bars = 13;
+        const gap = w / (bars + 1);
+        const barW = Math.max(4, gap * 0.44);
+        ctx.fillStyle = "#B3202A";
+        const mid = (bars - 1) / 2;
+
         for (let i = 0; i < bars; i++) {
-          const v = data[i % data.length] / 255;
-          const barH = Math.max(4, Math.round(v * (h - 4)));
-          const x = i * (barW + gap);
-          const y = Math.round((h - barH) / 2);
-          ctx.fillRect(x, y, barW, barH);
+          const distFromCenter = Math.abs(i - mid);
+          const bin = Math.min(data.length - 1, Math.round(distFromCenter * 1.4));
+          const v = data[bin] / 255;
+          const bh = Math.max(6, Math.min(h * 0.86, 8 + v * (h * 0.78)));
+          const x = gap * (i + 1) - barW / 2;
+          const y = (h - bh) / 2;
+          ctx.fillRect(Math.round(x), Math.round(y), Math.round(barW), Math.round(bh));
         }
         if (!reduced) waveRaf = requestAnimationFrame(draw);
       };
@@ -408,9 +433,18 @@
 
   function setMicUi(active, label) {
     const btn = document.getElementById("btn-mic");
+    const lbl = document.getElementById("mic-btn-label");
     if (!btn) return;
     btn.classList.toggle("recording", Boolean(active));
-    btn.textContent = label || (active ? "⏹ Stop Mic" : "🎤 Speak");
+    if (lbl) {
+      const cleaned = label ? label.replace(/^[\s⏹🎤⏳]+/g, "").trim() : "";
+      if (/transcribing/i.test(cleaned)) lbl.textContent = "Wait…";
+      else if (/stop/i.test(cleaned)) lbl.textContent = "Stop";
+      else lbl.textContent = cleaned || (active ? "Stop" : "Speak");
+      btn.setAttribute("aria-label", label ? cleaned : (active ? "Stop microphone" : "Speak answer"));
+    } else {
+      btn.textContent = label || (active ? "⏹ Stop Mic" : "🎤 Speak");
+    }
   }
 
   function releaseMediaStream() {

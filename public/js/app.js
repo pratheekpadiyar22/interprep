@@ -240,34 +240,59 @@ let resolveAuthReady = null;
 const authReadyPromise = new Promise(resolve => { resolveAuthReady = resolve; });
 
 function renderHomeStatsWidget() {
-  const grid = document.getElementById("hsg-grid");
+  const active = document.getElementById("hsg-active");
   const empty = document.getElementById("hsg-empty");
-  if (!grid || !empty) return;
+  const sparkEl = document.getElementById("hsg-sparkline");
+  if (!active || !empty) return;
   if (!state.user) {
-    grid.style.display = "none";
+    active.style.display = "none";
     empty.style.display = "block";
-    empty.textContent = "Sign in to track your bosses beaten, best score, and next rematch.";
+    empty.textContent = "Sign in to track your scores and bosses beaten.";
     return;
   }
   const attempts = state.attempts || [];
   if (!attempts.length) {
-    grid.style.display = "none";
+    active.style.display = "none";
     empty.style.display = "block";
-    empty.textContent = "No battles yet — hit START to face your first boss!";
+    empty.textContent = "No battles yet — hit START to face your first boss.";
     return;
   }
   const beaten = attempts.filter(a => a.defeated || Number(a.bestScore) >= 70).length;
   const best = Math.max(...attempts.map(a => Number(a.bestScore ?? a.total ?? 0)));
-  const nextRematch = (state.rematches || [])[0]?.dueIn || "None";
 
   const beatenEl = document.getElementById("hsg-beaten");
   const bestEl = document.getElementById("hsg-best");
-  const rematchEl = document.getElementById("hsg-rematch");
   if (beatenEl) beatenEl.textContent = String(beaten);
   if (bestEl) bestEl.textContent = `${Math.round(best)}`;
-  if (rematchEl) rematchEl.textContent = nextRematch;
+
+  // Small SVG line graph of recent scores (up to last 8 attempts, real data only)
+  if (sparkEl) {
+    const recent = [...attempts]
+      .sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0))
+      .slice(-8)
+      .map(a => Math.max(0, Math.min(100, Number(a.bestScore ?? a.total ?? 0))));
+    const w = 196;
+    const h = 68;
+    const pad = 6;
+    const pts = recent.map((s, i) => {
+      const x = recent.length === 1 ? w / 2 : pad + (i / (recent.length - 1)) * (w - pad * 2);
+      const y = pad + (1 - s / 100) * (h - pad * 2);
+      return { x, y, s };
+    });
+    const linePts = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const area = pts.length > 1
+      ? `M ${pts[0].x.toFixed(1)} ${h - pad} L ${pts.map(p => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L ")} L ${pts[pts.length - 1].x.toFixed(1)} ${h - pad} Z`
+      : "";
+    sparkEl.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="68" role="img" aria-label="Recent score trend">
+      <line x1="${pad}" y1="${pad + (1 - 70 / 100) * (h - pad * 2)}" x2="${w - pad}" y2="${pad + (1 - 70 / 100) * (h - pad * 2)}" stroke="rgba(78,125,103,0.45)" stroke-width="1" stroke-dasharray="3,3"/>
+      ${area ? `<path d="${area}" fill="rgba(78,125,103,0.18)"/>` : ""}
+      ${pts.length > 1 ? `<polyline points="${linePts}" fill="none" stroke="#4E7D67" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+      ${pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="${p.s >= 70 ? "#4E7D67" : "#1B2A4A"}" stroke="#FFFFFF" stroke-width="1.2"/>`).join("")}
+    </svg>`;
+  }
+
   empty.style.display = "none";
-  grid.style.display = "grid";
+  active.style.display = "block";
 }
 
 function updateHomeAlleyScroll() {
@@ -297,6 +322,7 @@ function navigateTo(page) {
   const navWrap = document.getElementById("navbar-wrap");
   document.body.classList.toggle("home-mode", page === "home");
   document.body.classList.toggle("arena-mode", page === "tracks");
+  document.body.classList.toggle("trophy-mode", page === "report");
   if (page === "home") {
     scrim.classList.remove("clear");
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -308,15 +334,19 @@ function navigateTo(page) {
     window.scrollTo({ top: 0, behavior: "auto" });
   }
 
-  navWrap.classList.toggle("nav-hidden", (page === "boardroom" && state.interviewActive) || state.entrancePlaying);
+  const inInterview = page === "boardroom" && state.interviewActive;
+  navWrap.classList.toggle("nav-hidden", inInterview || state.entrancePlaying);
+  document.body.classList.toggle("interview-locked", inInterview);
+  document.body.classList.toggle("interview-3d", inInterview && !state.is2DMode);
+  document.body.classList.toggle("interview-2d", inInterview && state.is2DMode);
 
   if (page === "boardroom") {
     document.getElementById("boardroom-idle-notice").style.display = state.interviewActive ? "none" : "block";
-    document.getElementById("boardroom-active-hud").style.display = state.interviewActive ? "block" : "none";
+    document.getElementById("boardroom-active-hud").style.display = state.interviewActive ? "flex" : "none";
     const hudStrip = document.getElementById("boss-hud-strip");
     if (hudStrip) hudStrip.style.display = state.interviewActive ? "flex" : "none";
     const activeKey = state.interviewActive && state.session ? state.session.queue[state.session.index].persona : null;
-    Boardroom3D.focusBoardroom(activeKey);
+    requestAnimationFrame(() => Boardroom3D.focusBoardroom(activeKey));
     BoardroomUI.syncPanelPostureUI(activeKey, "idle");
   } else if (page !== "home") {
     Boardroom3D.focusBoardroom(null);
@@ -361,6 +391,12 @@ function toggle2DMode() {
   state.is2DMode = !state.is2DMode;
   document.getElementById("boardroom-2d").classList.toggle("active", state.is2DMode);
   document.getElementById("boardroom-canvas").style.opacity = state.is2DMode ? "0" : "1";
+  const inInterview = state.currentPage === "boardroom" && state.interviewActive;
+  document.body.classList.toggle("interview-3d", inInterview && !state.is2DMode);
+  document.body.classList.toggle("interview-2d", inInterview && state.is2DMode);
+  if (inInterview && state.session) {
+    requestAnimationFrame(() => Boardroom3D.focusBoardroom(state.session.queue[state.session.index].persona));
+  }
 }
 
 function openSignInModal() { document.getElementById("signin-modal").classList.add("open"); }
@@ -476,6 +512,7 @@ async function signOut() {
   isSubmittingAnswer = false;
   fullscreenExitCount = 0;
   window.__lastRemainingSec = null;
+  document.body.classList.remove("interview-locked", "interview-3d", "interview-2d");
   applyAuthenticatedUser(null);
   navigateTo("home");
 }
@@ -548,6 +585,50 @@ let introTypeTimer = null;
 let vsTimer = null;
 let vsDoneCallback = null;
 let fireObserver = null;
+let finaleTimer = null;
+let finaleDoneCallback = null;
+
+function playResultFinale(finalRes, onDone) {
+  const overlay = document.getElementById("result-finale-overlay");
+  const card = document.getElementById("finale-card");
+  const portrait = document.getElementById("finale-boss-portrait");
+  const headline = document.getElementById("finale-headline");
+  const scoreEl = document.getElementById("finale-score");
+  const game = window.InterPrepGame;
+
+  if (!overlay || !card || Boardroom3D.prefersReducedMotion()) {
+    if (typeof onDone === "function") onDone();
+    return;
+  }
+
+  const score = Math.round(Number(finalRes?.bestScore ?? finalRes?.total ?? 0));
+  const defeated = Boolean(finalRes?.defeated || score >= 70);
+  const p = game ? game.getInterviewer(finalRes?.questionObj?.persona) : null;
+
+  card.classList.toggle("victory", defeated);
+  card.classList.toggle("player-loss", !defeated);
+  overlay.classList.toggle("player-loss", !defeated);
+  if (portrait && p?.portrait) { portrait.src = p.portrait; portrait.alt = p.name; }
+  if (headline) headline.textContent = defeated ? "BOSS DEFEATED" : "DEFEATED";
+  if (scoreEl) scoreEl.textContent = `${score} / 100`;
+
+  finaleDoneCallback = onDone;
+  overlay.classList.add("open");
+  if (defeated && game && typeof game.playVictoryConfetti === "function") {
+    game.playVictoryConfetti();
+  }
+  if (finaleTimer) clearTimeout(finaleTimer);
+  finaleTimer = setTimeout(() => skipResultFinale(), 2600);
+}
+
+function skipResultFinale() {
+  if (finaleTimer) { clearTimeout(finaleTimer); finaleTimer = null; }
+  const overlay = document.getElementById("result-finale-overlay");
+  if (overlay) overlay.classList.remove("open", "player-loss");
+  const cb = finaleDoneCallback;
+  finaleDoneCallback = null;
+  if (typeof cb === "function") cb();
+}
 
 function observePixelFire() {
   if (!("IntersectionObserver" in window)) {
@@ -831,8 +912,20 @@ function loadCurrentBoss() {
   const followUpsLeft = Math.max(0, 2 - s.followUpCount);
   const cleanPrompt = stripPromptNoise(s.activePromptText);
 
+  const viewEl = document.getElementById("view-boardroom");
+  if (viewEl) {
+    viewEl.dataset.boss = q.persona;
+    if (metaP?.accent) viewEl.style.setProperty("--boss-accent", metaP.accent);
+    if (metaP?.accentSoft) viewEl.style.setProperty("--boss-accent-soft", metaP.accentSoft);
+  }
+  document.body.classList.add("interview-locked");
+  document.body.classList.toggle("interview-3d", !state.is2DMode);
+  document.body.classList.toggle("interview-2d", state.is2DMode);
+  const activeHud = document.getElementById("boardroom-active-hud");
+  if (activeHud) activeHud.style.display = "flex";
+
   document.getElementById("battle-meta-label").textContent = `${s.subTrack} · ${q.round} · ${q.difficulty || "Medium"}`;
-  document.getElementById("battle-boss-name").textContent = s.isFollowUp ? `Follow-Up · ${p.name}` : p.name;
+  document.getElementById("battle-boss-name").textContent = s.isFollowUp ? `${p.name} · Follow-Up` : p.name;
   const portraitEl = document.getElementById("battle-boss-portrait");
   if (portraitEl && metaP?.portrait) {
     portraitEl.src = metaP.portrait;
@@ -860,7 +953,7 @@ function loadCurrentBoss() {
     ? window.InterPrepGame.computeBossHealth(s.bestScore)
     : { hp: s.bestScore >= 0 ? Math.max(0, 100 - s.bestScore) : 100, defeated: s.bestScore >= 70 };
   BoardroomUI.updateHealthBar(hpState.hp, hpState.defeated, false);
-  Boardroom3D.focusBoardroom(q.persona);
+  requestAnimationFrame(() => Boardroom3D.focusBoardroom(q.persona));
   BoardroomUI.syncPanelPostureUI(q.persona, "idle");
 
   if (timerInterval) {
@@ -899,6 +992,7 @@ async function exitInterviewToTracks() {
   if (state.session && state.session.id) API.deleteSession(state.session.id).catch(() => {});
   state.interviewActive = false;
   state.session = null;
+  document.body.classList.remove("interview-locked", "interview-3d", "interview-2d");
   navigateTo("tracks");
 }
 
@@ -945,6 +1039,7 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
       API.submitAnswer(state.session.id, text, isAutoTimeout, isTabSwitch, { ...questionIntegrity }, endEntireInterview),
       new Promise(r => setTimeout(r, Boardroom3D.prefersReducedMotion() ? 250 : 700))
     ]);
+    const prevBestScore = Number(state.session?.bestScore ?? -1);
     state.session = data.session;
     const activeKey = state.session.queue[state.session.index].persona;
     const reaction = data.lastScore >= 70 ? "strong" : "weak";
@@ -953,6 +1048,9 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
     const nextHp = window.InterPrepGame
       ? window.InterPrepGame.computeBossHealth(data.bestScore)
       : { hp: Math.max(0, 100 - data.bestScore), defeated: data.bestScore >= 70 };
+    if (Number(data.bestScore) > prevBestScore) {
+      Boardroom3D.triggerHitFlash?.(activeKey);
+    }
     BoardroomUI.updateHealthBar(nextHp.hp, nextHp.defeated, true);
     if (window.InterPrepGame) {
       const line = window.InterPrepGame.getReactiveLine(activeKey, data.lastScore);
@@ -977,6 +1075,7 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
         SpeechEngine.stop();
         exitInterviewFullscreen();
         state.interviewActive = false;
+        document.body.classList.remove("interview-locked", "interview-3d", "interview-2d");
         const sessionForFeedback = (endEntireInterview || data.interviewEndedEarly) ? null : state.session;
         if (data.interviewEndedEarly || endEntireInterview) {
           showToast("Fullscreen exited — entire interview auto-submitted and ended.");
@@ -986,7 +1085,9 @@ async function submitBattleAnswer(isAutoTimeout = false, isTabSwitch = false, en
           showToast("Tab switch detected — your answer was auto-submitted.");
         }
         Screens.renderFeedback(data.feedback, sessionForFeedback);
-        navigateTo("feedback");
+        playResultFinale(data.feedback, () => {
+          navigateTo("feedback");
+        });
       }
     }, reactionPause);
   } catch (err) {
@@ -1175,7 +1276,14 @@ document.addEventListener("click", e => {
   if (!e.target.closest?.(".session-menu-wrap")) closeSessionMenu();
   if (!e.target.closest?.(".account-menu-wrap")) closeAccountMenu();
 });
-window.addEventListener("resize", () => { Boardroom3D.handleResize(); updateFocusPointer(); updateHomeAlleyScroll(); });
+window.addEventListener("resize", () => {
+  Boardroom3D.handleResize();
+  updateFocusPointer();
+  updateHomeAlleyScroll();
+  if (state.currentPage === "boardroom" && state.interviewActive && state.session && !state.is2DMode) {
+    Boardroom3D.focusBoardroom(state.session.queue[state.session.index].persona);
+  }
+});
 /* ================= ANTI-CHEAT: FULLSCREEN LOCK, TAB-SWITCH, FOCUS-LOSS, VOICE-ONLY & NON-COPYABLE QUESTIONS ================= */
 function handleFullscreenExitEvent() {
   if (!isFullscreenSupported() || isPracticeMode()) return;

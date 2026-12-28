@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#F7F9FC" />
   <title>InterPrep — Placement Interview Simulator</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Press+Start+2P&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Pixelify+Sans:wght@700&family=Press+Start+2P&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/screens.css" />
   <link rel="stylesheet" href="/css/boardroom.css" />
@@ -69,6 +70,35 @@
 
   <div class="scene-scrim" id="scene-scrim"></div>
 
+  <!-- Faint Pixel-Art Arena Background (Tracks page only) -->
+  <div id="arena-bg-decor" class="arena-bg-decor" aria-hidden="true">
+    <div class="arena-pillar left"></div>
+    <div class="arena-pillar right"></div>
+    <div class="arena-floor"></div>
+    <div class="arena-embers">
+      <span class="ember e1"></span>
+      <span class="ember e2"></span>
+      <span class="ember e3"></span>
+      <span class="ember e4"></span>
+      <span class="ember e5 mobile-hide"></span>
+      <span class="ember e6 mobile-hide"></span>
+      <span class="ember e7 mobile-hide"></span>
+      <span class="ember e8 mobile-hide"></span>
+    </div>
+  </div>
+
+  <!-- Faint Pixel Trophy Shelves Background (Report Trophy Room only) -->
+  <div id="trophy-bg-decor" class="trophy-bg-decor" aria-hidden="true">
+    <div class="trophy-shelf left">
+      <div class="shelf-row"><span class="px-cup"></span><span class="px-cup sm"></span></div>
+      <div class="shelf-row"><span class="px-cup sm"></span><span class="px-cup"></span></div>
+    </div>
+    <div class="trophy-shelf right">
+      <div class="shelf-row"><span class="px-cup sm"></span><span class="px-cup"></span></div>
+      <div class="shelf-row"><span class="px-cup"></span><span class="px-cup sm"></span></div>
+    </div>
+  </div>
+
   <!-- 3D-Projected Name Tags & Screen-Fitted Linking Cloud -->
   <div id="three-overlays">
     <div class="name-tag-3d" id="tag-hr">
@@ -84,21 +114,15 @@
       <span>Audit Expert · Vikram Deshmukh</span>
     </div>
 
-    <div class="question-cloud-wrap" id="question-cloud">
+    <div class="question-cloud-wrap" id="question-cloud" style="display:none !important;" aria-hidden="true">
       <div class="question-cloud-card">
         <div class="cloud-header-row">
           <span class="cloud-speaker-pill" id="cloud-speaker-pill">HR · Rohan Kulkarni</span>
         </div>
-        <div class="question-text" id="active-question-text">Loading question...</div>
+        <div class="question-text" id="cloud-question-text-unused"></div>
         <div class="cloud-footer-row">
-          <span id="followups-left-label">Follow-ups left: 2</span>
           <button class="btn btn-sm btn-compact" onclick="reportCurrentQuestion()">⚑ Report</button>
         </div>
-      </div>
-      <div class="cloud-tail" id="cloud-tail">
-        <div class="cloud-dot lg"></div>
-        <div class="cloud-dot md"></div>
-        <div class="cloud-dot sm"></div>
       </div>
     </div>
   </div>
@@ -107,8 +131,8 @@
   <header class="glass-nav-wrap" id="navbar-wrap">
     <nav class="glass-nav" id="liquid-navbar" aria-label="Main navigation">
       <button type="button" class="nav-brand" onclick="navigateTo('home')" aria-label="InterPrep Home">
-        <div class="brand-mark">IP</div>
-        <span class="brand-name">InterPrep</span>
+        <img class="brand-flame" src="/favicon.svg" width="26" height="26" alt="" aria-hidden="true" />
+        <span class="brand-name">Inter<span class="brand-prep">Prep</span></span>
       </button>
 
       <div class="nav-links-container" id="nav-links" role="list">
@@ -215,6 +239,10 @@
   <div class="modal-backdrop" id="signin-modal" onclick="handleBackdropClick(event, 'signin-modal')">
     <div class="glass-modal" role="dialog" aria-modal="true" aria-labelledby="signin-title">
       <button class="modal-close" onclick="closeSignInModal()" aria-label="Close sign in">✕</button>
+      <div class="modal-brand-lockup" aria-label="InterPrep">
+        <img class="brand-flame" src="/favicon.svg" width="32" height="32" alt="" aria-hidden="true" />
+        <span class="modal-brand-wordmark">Inter<span class="modal-brand-prep">Prep</span></span>
+      </div>
       <div class="badge badge-gold modal-badge">Candidate Access</div>
       <h2 id="signin-title" class="modal-title">Unlock the Executive Door</h2>
       <p class="modal-sub">Sign in with Google to save your attempts, rematches, and reports privately. Each student sees only their own.</p>
@@ -279,21 +307,23 @@
         </div>
 
         <aside class="home-stats-glass" id="home-stats-widget" aria-label="Your interview stats">
-          <div class="hsg-grid" id="hsg-grid" style="display:none;">
-            <div class="hsg-item">
-              <span class="hsg-val" id="hsg-beaten">0</span>
-              <span class="hsg-lbl">Bosses Beaten</span>
-            </div>
-            <div class="hsg-item">
-              <span class="hsg-val" id="hsg-best">—</span>
-              <span class="hsg-lbl">Best Score</span>
-            </div>
-            <div class="hsg-item">
-              <span class="hsg-val" id="hsg-rematch">None</span>
-              <span class="hsg-lbl">Next Rematch</span>
+          <div class="hsg-head">
+            <span class="hsg-title">Your Progress</span>
+          </div>
+          <div id="hsg-active" style="display:none;">
+            <div class="hsg-spark-wrap" id="hsg-sparkline"></div>
+            <div class="hsg-grid">
+              <div class="hsg-item">
+                <span class="hsg-val" id="hsg-beaten">0</span>
+                <span class="hsg-lbl">Beaten</span>
+              </div>
+              <div class="hsg-item">
+                <span class="hsg-val" id="hsg-best">—</span>
+                <span class="hsg-lbl">Best</span>
+              </div>
             </div>
           </div>
-          <p class="hsg-empty" id="hsg-empty">Sign in to track your bosses beaten, best score, and next rematch.</p>
+          <p class="hsg-empty" id="hsg-empty">Sign in to track your scores and bosses beaten.</p>
         </aside>
       </div>
     </section>
@@ -345,82 +375,129 @@
       </div>
     </section>
 
-    <!-- 3. INTERVIEW SCREEN (focused: interviewer, question, timer, health bar, large mic + waveform & transcript) -->
+    <!-- 3. INTERVIEW SCREEN (3D 3-Interviewer Arena + Crisp Neo-Brutalist Game HUD, 100dvh) -->
     <section class="page-view" id="view-boardroom">
-      <div class="battle-topbar" id="battle-topbar">
-        <div class="battle-meta-group">
-          <div class="battle-portrait-wrap">
-            <img id="battle-boss-portrait" class="battle-portrait-sm" src="" alt="" style="display:none;" />
-            <div id="battle-flame-bar" class="battle-flame-bar" aria-hidden="true"></div>
+      <div class="arena-hud-shell" id="boardroom-active-hud" style="display:none;">
+        <!-- 1. Full-width Top Boss HUD Bar -->
+        <header class="ah-topbar" id="boss-hud-strip">
+          <div class="ah-boss-id">
+            <div class="ah-boss-name" id="battle-boss-name">VIKRAM</div>
+            <div class="ah-boss-role" id="battle-meta-label">The Auditor</div>
           </div>
-          <div>
-            <div class="battle-boss-name" id="battle-boss-name">HR Round</div>
-            <div class="battle-meta-sub" id="battle-meta-label">Investment Banking · HR</div>
-          </div>
-          <span class="badge" id="practice-badge" style="display:none;">Practice</span>
-        </div>
-        <div class="session-menu-wrap">
-          <button type="button" class="btn btn-sm menu-trigger" id="btn-session-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Session menu" onclick="toggleSessionMenu()">⋮</button>
-          <div class="session-menu" id="session-menu" role="menu">
-            <button type="button" role="menuitem" onclick="closeSessionMenu();reportCurrentQuestion()">⚑ Report question</button>
-            <button type="button" role="menuitem" class="danger" onclick="closeSessionMenu();exitInterviewToTracks()">End session</button>
-          </div>
-        </div>
-      </div>
 
-      <!-- Separate Animated Health Bar & Countdown Ring Timer -->
-      <div class="boss-hud-strip" id="boss-hud-strip" style="display:none;">
-        <div class="boss-health-hud" id="boss-health-hud" aria-label="Interviewer health">
-          <span class="hp-heart" aria-hidden="true">♥</span>
-          <div class="hp-body">
-            <div class="hp-label-row">
-              <span class="hp-title">Interviewer Health</span>
-              <span class="hp-num" id="boss-hp-text">100 HP</span>
+          <div class="boss-health-hud ah-hp-section" id="boss-health-hud" aria-label="Interviewer health">
+            <div class="ah-hp-labels">
+              <span class="ah-hp-title">BOSS HP</span>
+              <span class="badge iv-practice-pill" id="practice-badge" style="display:none;">Practice</span>
+              <span class="ah-hp-num" id="boss-hp-text">100 / 100</span>
             </div>
-            <div class="hp-track">
-              <div class="hp-ghost" id="boss-hp-ghost" style="width:100%;"></div>
-              <div class="hp-fill" id="boss-hp-fill" style="width:100%;"></div>
+            <div class="ah-hp-segments" id="boss-hp-segments" aria-hidden="true"></div>
+            <div class="sr-only" aria-hidden="true">
+              <div id="boss-hp-ghost" style="width:100%;"></div>
+              <div id="boss-hp-fill" style="width:100%;"></div>
+            </div>
+            <span class="boss-dmg-popup" id="boss-dmg-popup" aria-live="polite"></span>
+          </div>
+
+          <div class="ah-top-right">
+            <div class="boss-timer-hud ah-timer-box reading" id="boss-timer-hud" aria-label="Question countdown timer">
+              <span class="ah-timer-digits" id="timer-ring-time">02:00</span>
+              <svg class="sr-only" viewBox="0 0 44 44" aria-hidden="true">
+                <circle id="timer-ring-progress" cx="22" cy="22" r="18"></circle>
+              </svg>
+              <span class="sr-only" id="timer-kind-label">Medium</span>
+              <span class="sr-only" id="battle-timer">Reading aloud...</span>
+            </div>
+
+            <div class="session-menu-wrap">
+              <button type="button" class="ah-menu-btn menu-trigger" id="btn-session-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Session menu" onclick="toggleSessionMenu()">⋮</button>
+              <div class="session-menu ah-session-menu" id="session-menu" role="menu">
+                <button type="button" role="menuitem" onclick="closeSessionMenu();reportCurrentQuestion()">⚑ Report question</button>
+                <button type="button" role="menuitem" class="danger" onclick="closeSessionMenu();exitInterviewToTracks()">End session</button>
+              </div>
             </div>
           </div>
-          <span class="boss-dmg-popup" id="boss-dmg-popup" aria-live="polite"></span>
+        </header>
+
+        <!-- 2. Main 3-Column Arena Stage (Wide Center Window Shows ALL 3 Live 3D Interviewers) -->
+        <div class="ah-stage-grid">
+          <!-- Left Card: BATTLE PATH -->
+          <aside class="ah-side-card ah-battle-path" aria-label="Battle path">
+            <h3 class="ah-card-title">BATTLE PATH</h3>
+            <div class="ah-path-list" id="ah-path-list">
+              <div class="ah-path-item upcoming" data-round="HR"><span class="ah-path-icon">◆</span><span>HR</span></div>
+              <div class="ah-path-item active" data-round="Technical"><span class="ah-path-icon">▶</span><span>Technical</span></div>
+              <div class="ah-path-item upcoming" data-round="Case"><span class="ah-path-icon">◆</span><span>Case</span></div>
+            </div>
+          </aside>
+
+          <!-- Center Open Column: Question Dialogue Box + Clear 3D Window showing ALL 3 Interviewers -->
+          <div class="ah-center-col">
+            <div class="ah-dialogue-wrap">
+              <div class="ah-speaker-tab" id="dialogue-speaker-tab">Vikram asks</div>
+              <div class="ah-dialogue-box question-cloud-card" id="iv-dialogue-box">
+                <div class="ah-question-text question-text" id="active-question-text">Loading question...</div>
+              </div>
+              <div class="ah-dialogue-pointer" id="ah-dialogue-pointer" aria-hidden="true"></div>
+            </div>
+
+            <!-- Open transparent viewport over the 3 live 3D interviewers (Rohan, Daniel, Vikram) -->
+            <div class="iv-interviewer-slot ah-3d-window">
+              <div class="iv-boss-frame-wrap ah-fallback-wrap">
+                <div class="iv-boss-frame">
+                  <img id="battle-boss-portrait" src="" alt="" />
+                </div>
+                <div id="battle-flame-bar" class="battle-flame-bar ah-flame-bar" aria-hidden="true"></div>
+              </div>
+              <div id="reaction-banner" class="reaction-banner iv-reaction" role="status" aria-live="polite" style="display:none;"></div>
+            </div>
+          </div>
+
+          <!-- Right Card: BOSS INFO -->
+          <aside class="ah-side-card ah-boss-info" aria-label="Boss info">
+            <h3 class="ah-card-title">BOSS INFO</h3>
+            <dl class="ah-info-list">
+              <div class="ah-info-row"><dt>Difficulty</dt><dd id="bi-difficulty">Tough</dd></div>
+              <div class="ah-info-row"><dt>Beat boss at</dt><dd>70 / 100</dd></div>
+              <div class="ah-info-row"><dt>Follow-ups left</dt><dd id="followups-left-label">2</dd></div>
+              <div class="ah-info-row"><dt>Best this round</dt><dd id="bi-best-score">—</dd></div>
+            </dl>
+          </aside>
         </div>
 
-        <div class="boss-timer-hud reading" id="boss-timer-hud" aria-label="Question countdown timer">
-          <div class="timer-ring-wrap">
-            <svg class="timer-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
-              <circle class="timer-ring-track" cx="22" cy="22" r="18"></circle>
-              <circle class="timer-ring-progress" id="timer-ring-progress" cx="22" cy="22" r="18"></circle>
-            </svg>
-            <span class="timer-ring-time" id="timer-ring-time">02:00</span>
+        <!-- 3. Bottom 3-Column Dock: Transcript | Round Red/Gold Mic + Submit | Bar Waveform -->
+        <footer class="ah-bottom-dock">
+          <div class="ah-dock-card ah-answer-card" id="answer-box">
+            <div class="ah-answer-head">
+              <label for="answer-input"><span class="ah-rec-dot" aria-hidden="true">●</span> YOUR ANSWER</label>
+              <span id="deliberation-status" class="deliberation-status"></span>
+            </div>
+            <textarea class="ah-transcript form-textarea" id="answer-input" rows="2" maxlength="3000" readonly placeholder="Your words appear here as you speak"></textarea>
           </div>
-          <div class="timer-meta">
-            <span class="timer-label" id="timer-kind-label">Medium</span>
-            <span class="timer-sub" id="battle-timer">Reading aloud...</span>
+
+          <div class="ah-mic-center">
+            <button type="button" class="ah-mic-btn mic-btn" id="btn-mic" aria-label="Speak answer" onclick="toggleSpeechRecognition()">
+              <svg class="ah-mic-svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="11" rx="3"></rect>
+                <path d="M5 10a7 7 0 0 0 14 0"></path>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+              </svg>
+              <span class="ah-mic-lbl" id="mic-btn-label">SPEAK</span>
+            </button>
+            <button type="button" class="ah-submit-btn" id="btn-submit-answer" onclick="submitBattleAnswer()">Submit →</button>
           </div>
-        </div>
+
+          <div class="ah-dock-card ah-waveform-card" aria-label="Voice waveform">
+            <canvas id="mic-waveform" class="ah-waveform-canvas" width="280" height="68" aria-hidden="true"></canvas>
+          </div>
+        </footer>
       </div>
-
-      <div id="reaction-banner" class="reaction-banner" role="status" aria-live="polite" style="display:none;"></div>
 
       <div id="boardroom-idle-notice" class="solid-card idle-notice">
         <h3 class="card-heading">No Active Session</h3>
         <p class="idle-copy">Select a track and opponent to begin your interview.</p>
         <button class="btn btn-gold" onclick="navigateTo('tracks')">Choose a Track</button>
-      </div>
-
-      <div class="battle-bottom" id="boardroom-active-hud">
-        <div class="answer-box" id="answer-box">
-          <div class="mic-stage">
-            <button type="button" class="btn btn-gold mic-btn mic-hero-btn" id="btn-mic" onclick="toggleSpeechRecognition()">🎤 Speak</button>
-            <canvas id="mic-waveform" class="mic-waveform" width="260" height="44" aria-hidden="true"></canvas>
-            <button type="button" class="btn btn-gold mic-submit-btn" id="btn-submit-answer" onclick="submitBattleAnswer()">Submit</button>
-          </div>
-          <label class="form-label answer-label" for="answer-input" style="margin-top:8px;">
-            <span>Live Transcript</span>
-            <span id="deliberation-status" class="deliberation-status"></span>
-          </label>
-          <textarea class="form-textarea" id="answer-input" rows="2" maxlength="3000" readonly placeholder="Tap Speak above to answer by voice..."></textarea>
-        </div>
       </div>
     </section>
 
@@ -481,12 +558,12 @@
       </div>
     </section>
 
-    <!-- 5. REPORT -->
+    <!-- 5. REPORT ("Trophy Room") -->
     <section class="page-view" id="view-report">
       <div class="section-header">
         <div>
-          <h2 class="section-title">Performance Report</h2>
-          <p class="section-sub">Your private skill profile, weak areas, attempt history, and scheduled rematches.</p>
+          <h2 class="section-title">Trophy Room</h2>
+          <p class="section-sub">Your private skill profile, score trends, badges, and scheduled rematches.</p>
         </div>
         <div class="battle-utility-btns">
           <span class="badge badge-gold" id="rep-storage-badge" style="display:none;">🔒 Private</span>
@@ -607,6 +684,26 @@
         <span id="vs-diff-label" class="vs-diff-label"></span>
         <button type="button" class="btn btn-sm" onclick="skipVsScreen()">Skip →</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Result Finale Overlay (Boss Defeated / Player Defeated, <= 2.6s with Skip) -->
+  <div class="result-finale-overlay" id="result-finale-overlay" role="dialog" aria-modal="true" aria-label="Interview result">
+    <div class="finale-card" id="finale-card">
+      <div class="finale-portrait-box" id="finale-portrait-box">
+        <img id="finale-boss-portrait" src="" alt="" />
+        <svg class="finale-crack" id="finale-crack" viewBox="0 0 100 100" aria-hidden="true">
+          <polyline points="52,0 44,24 58,38 39,62 54,78 46,100" fill="none" stroke="#172033" stroke-width="4" stroke-linecap="square"/>
+          <polyline points="44,24 22,36" fill="none" stroke="#172033" stroke-width="3" stroke-linecap="square"/>
+          <polyline points="58,38 82,48" fill="none" stroke="#172033" stroke-width="3" stroke-linecap="square"/>
+        </svg>
+        <div class="finale-flames" id="finale-flames" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <div class="finale-headline" id="finale-headline">BOSS DEFEATED</div>
+      <div class="finale-score" id="finale-score">82 / 100</div>
+      <button type="button" class="btn btn-sm" onclick="skipResultFinale()">Skip →</button>
     </div>
   </div>
 

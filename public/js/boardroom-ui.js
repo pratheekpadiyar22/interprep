@@ -3,7 +3,7 @@
     const s = global.AppState;
     if (!threeReady || !camera || !s) return;
 
-    const showTags = s.currentPage === "boardroom" && s.interviewActive && !s.is2DMode;
+    const showTags = false;
     const wH = window.innerWidth / 2;
     const hH = window.innerHeight / 2;
     const heads = {};
@@ -32,11 +32,9 @@
 
     const cloud = document.getElementById("question-cloud");
     if (!cloud) return;
-    if (!(s.currentPage === "boardroom" && s.interviewActive && s.session)) {
-      cloud.classList.remove("visible");
-      return;
-    }
-    cloud.classList.add("visible");
+    // Question is rendered inside the balanced single-column dialogue box; hide legacy floating 3D cloud.
+    cloud.classList.remove("visible");
+    return;
 
     const key = s.session.queue[s.session.index].persona;
     let ax = window.innerWidth / 2;
@@ -175,7 +173,7 @@
     }
     const p = global.InterPrepGame?.getInterviewer(personaKey);
     const band = score >= 70 ? "high" : score >= 50 ? "mid" : "low";
-    box.className = `reaction-banner ${band}`;
+    box.className = `reaction-banner iv-reaction ${band}`;
     box.textContent = `${p ? p.name.split(" ")[0] : "Panel"}: "${line}"`;
     box.style.display = "block";
   }

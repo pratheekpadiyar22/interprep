@@ -54,6 +54,7 @@
   --nav-active-text: #FFFFFF;
   --nav-brand-bg: #2F5BEA;
   --nav-brand-fg: #FFFFFF;
+  --nav-brand-prep: #E01E26;
   --nav-pill-bg: rgba(255, 255, 255, 0.86);
   --nav-pill-border: rgba(255, 255, 255, 0.94);
   --nav-pill-text: #172033;
@@ -136,6 +137,90 @@ body {
   transition: background-color var(--theme-transition), color var(--theme-transition);
 }
 
+/* Home Page ("Hero Theme") — Translucent Navy Glass Nav + White Active Bubble w/ Navy Text */
+body.home-mode {
+  --nav-bg: linear-gradient(180deg, rgba(27, 42, 74, 0.90) 0%, rgba(20, 32, 58, 0.82) 56%, rgba(27, 42, 74, 0.88) 100%);
+  --nav-bg-fallback: rgba(27, 42, 74, 0.96);
+  --nav-border: rgba(255, 255, 255, 0.44);
+  --nav-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.02) 100%);
+  --nav-shadow: 0 12px 32px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  --nav-text: #FFFFFF;
+  --nav-text-muted: rgba(255, 255, 255, 0.84);
+  --nav-track-bg: rgba(255, 255, 255, 0.14);
+  --nav-track-border: rgba(255, 255, 255, 0.22);
+  --nav-active-bg: #FFFFFF;
+  --nav-active-text: #1B2A4A;
+  --nav-brand-bg: #FFFFFF;
+  --nav-brand-fg: #1B2A4A;
+  --nav-brand-prep: #FF6B6F;
+  --nav-pill-bg: rgba(255, 255, 255, 0.16);
+  --nav-pill-border: rgba(255, 255, 255, 0.36);
+  --nav-pill-text: #FFFFFF;
+}
+
+/* Report Page ("Trophy Room") — Cream #FFF8E7, White Cards, Gold Accents, Navy Text */
+body.trophy-mode {
+  --page-bg: #FFF8E7;
+  --page-heading: #1B2A4A;
+  --text: #1B2A4A;
+  --text-muted: #4E5B73;
+  --primary: #C8921E;
+  --primary-hover: #A97914;
+  --primary-soft: #FEF3C7;
+  --accent-primary: #C8921E;
+  --accent-primary-hover: #A97914;
+  --accent-soft: #FEF3C7;
+  --gold: #C8921E;
+  --gold-bright: #E5B53B;
+  --gold-deep: #9A6D10;
+  --gold-text: #8A5E08;
+
+  --nav-bg: linear-gradient(180deg, rgba(255, 248, 231, 0.92) 0%, rgba(252, 241, 212, 0.84) 56%, rgba(255, 248, 231, 0.90) 100%);
+  --nav-bg-fallback: rgba(255, 248, 231, 0.97);
+  --nav-border: rgba(200, 146, 30, 0.56);
+  --nav-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.08) 100%);
+  --nav-shadow: 0 12px 30px rgba(140, 98, 20, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --nav-text: #1B2A4A;
+  --nav-text-muted: #4E5B73;
+  --nav-track-bg: rgba(200, 146, 30, 0.14);
+  --nav-track-border: rgba(200, 146, 30, 0.28);
+  --nav-active-bg: #E5B53B;
+  --nav-active-text: #1B2A4A;
+  --nav-brand-bg: #1B2A4A;
+  --nav-brand-fg: #FFF8E7;
+  --nav-brand-prep: #E01E26;
+  --nav-pill-bg: rgba(255, 255, 255, 0.85);
+  --nav-pill-border: rgba(200, 146, 30, 0.44);
+  --nav-pill-text: #1B2A4A;
+}
+
+body.trophy-mode #scene-scrim {
+  background: #FFF8E7;
+  opacity: 0.96;
+}
+
+body.trophy-mode #boardroom-canvas {
+  opacity: 0.08;
+}
+
+body.trophy-mode .criterion-fill {
+  background: linear-gradient(90deg, #C8921E, #E5B53B);
+}
+
+body.trophy-mode .stat-val {
+  color: #1B2A4A;
+}
+
+body.trophy-mode .card-heading {
+  color: #8A5E08;
+}
+
+body.trophy-mode .badge-gold {
+  background: #FEF3C7;
+  color: #8A5E08;
+  border-color: rgba(200, 146, 30, 0.42);
+}
+
 /* Tracks Page ("Arena Mode") — Deep Red Translucent Glass Nav, Gold Edge, #FFF1F1 Tint */
 body.arena-mode {
   --page-bg: #FFF1F1;
@@ -161,6 +246,7 @@ body.arena-mode {
   --nav-active-text: #B3202A;
   --nav-brand-bg: #F5C542;
   --nav-brand-fg: #6E1017;
+  --nav-brand-prep: #FFD84D;
   --nav-pill-bg: rgba(110, 16, 23, 0.50);
   --nav-pill-border: rgba(245, 197, 66, 0.48);
   --nav-pill-text: #FFFFFF;

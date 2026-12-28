@@ -30,6 +30,9 @@
 
   const personaRigs = {};
   const spotLights = {};
+  const PERSONA_POS_X = { hr: -1.85, banker: 0, audit: 1.85 };
+  const PERSONA_POS_Z = { hr: -1.28, banker: -1.34, audit: -1.28 };
+  const PERSONA_ACCENTS = { hr: 0xb2f5ea, banker: 0xc7d2fe, audit: 0xfde68a };
   const cameraTargetPos = { x: 0, y: 2.32, z: ALLEY_START_Z };
   const cameraLookTarget = { x: 0, y: 1.95, z: 6.2 };
   const currentLook = { x: 0, y: 1.95, z: 6.2 };
@@ -704,21 +707,76 @@
     if (cb) cb();
   }
 
+  function getInterviewSlotCenterPct() {
+    const slot = document.querySelector(".iv-interviewer-slot");
+    if (slot) {
+      const r = slot.getBoundingClientRect();
+      if (r.height > 40 && window.innerHeight > 0) {
+        return clamp01((r.top + r.height * 0.52) / window.innerHeight);
+      }
+    }
+    return 0.54;
+  }
+
   function focusBoardroom(speakingKey) {
     activeSpeakerKey = speakingKey || null;
     if (leftDoorPivot && rightDoorPivot) {
       leftDoorPivot.rotation.y = -1.48;
       rightDoorPivot.rotation.y = 1.48;
     }
-    cameraTargetPos.x = 0;
-    cameraTargetPos.y = 2.08;
-    cameraTargetPos.z = getBoardroomZ();
-    cameraLookTarget.x = 0;
-    cameraLookTarget.y = window.innerWidth <= 600 ? 2.05 : 1.85;
-    cameraLookTarget.z = -1.15;
+
+    const inInterview3D = Boolean(speakingKey && document.body.classList.contains("interview-locked") && !document.body.classList.contains("interview-2d"));
+    if (inInterview3D) {
+      // Wide executive boardroom shot showing ALL 3 interviewers side-by-side at the same time!
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const aspect = Math.max(0.45, w / Math.max(1, h));
+      // Keep all three seats (-1.85, 0, +1.85) comfortably inside the central viewport between side cards
+      const distZ = aspect < 0.7 ? 7.65 : aspect < 1.0 ? 6.45 : aspect < 1.35 ? 5.65 : 4.85;
+      const slotCenterPct = getInterviewSlotCenterPct();
+      const halfSpan = (distZ + 1.30) * Math.tan((46 * Math.PI) / 360);
+      const ndcY = 1 - 2 * slotCenterPct;
+      const targetMidY = 1.56;
+      const lookY = targetMidY - ndcY * halfSpan;
+
+      cameraTargetPos.x = 0;
+      cameraTargetPos.y = 2.02;
+      cameraTargetPos.z = distZ;
+      cameraLookTarget.x = 0;
+      cameraLookTarget.y = lookY;
+      cameraLookTarget.z = -1.30;
+    } else {
+      cameraTargetPos.x = 0;
+      cameraTargetPos.y = 2.08;
+      cameraTargetPos.z = getBoardroomZ();
+      cameraLookTarget.x = 0;
+      cameraLookTarget.y = window.innerWidth <= 600 ? 2.05 : 1.85;
+      cameraLookTarget.z = -1.15;
+    }
+
     ["hr", "banker", "audit"].forEach(k => {
-      if (spotLights[k]) spotLights[k].intensity = k === speakingKey ? 1.15 : 0.42;
+      if (spotLights[k]) {
+        spotLights[k].intensity = k === speakingKey ? 1.55 : 0.62;
+        spotLights[k].color.setHex(k === speakingKey && inInterview3D ? PERSONA_ACCENTS[k] : 0xfff4df);
+      }
     });
+  }
+
+  let hitFlashTimer = null;
+  function triggerHitFlash(key) {
+    const k = key || activeSpeakerKey;
+    const sp = k ? spotLights[k] : null;
+    if (!sp || prefersReducedMotion()) return;
+    sp.color.setHex(0xc62828);
+    sp.intensity = 2.35;
+    if (hitFlashTimer) clearTimeout(hitFlashTimer);
+    hitFlashTimer = setTimeout(() => {
+      if (sp) {
+        const inInterview3D = Boolean(document.body.classList.contains("interview-locked") && !document.body.classList.contains("interview-2d"));
+        sp.color.setHex(k === activeSpeakerKey && inInterview3D ? PERSONA_ACCENTS[k] : 0xfff1d6);
+        sp.intensity = k === activeSpeakerKey ? 1.45 : 0.36;
+      }
+    }, 480);
   }
 
   function setPanelReaction(key, type) {
@@ -807,6 +865,7 @@
     playThreeSecondEntrance,
     skipEntrance,
     focusBoardroom,
+    triggerHitFlash,
     setPanelReaction,
     handleResize,
     prefersReducedMotion,
